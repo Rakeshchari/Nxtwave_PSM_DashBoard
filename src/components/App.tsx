@@ -1,0 +1,303 @@
+'use client';
+/**
+ * The signed-in app: sidebar navigation, live data, 15-second update checks with pop-ups and browser
+ * notifications, and the admin area. Every piece of data comes from the API, which enforces access.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ago, api, parseIst } from '@/lib/client';
+import { AuditLog, CompaniesAdmin, SettingsAdmin, Users } from './Admin';
+import { HistoryModal } from './History';
+import { Pool } from './Pool';
+import { Icon } from './icons';
+import { Avatar, Empty, ToastProvider, useToast } from './ui';
+import { Tasks } from './Tasks';
+import { Candidates, CompanyTracking, FeedItem, NO_FILTERS, Notifications, Overview, PrepTable, TaskOpener, type Filters } from './Views';
+
+const POLL_MS = 15_000;
+type Me = { email: string; name: string; role: 'ADMIN' | 'PSM' };
+
+export default function App() {
+  return <ToastProvider><Shell /></ToastProvider>;
+}
+
+function Shell() {
+  const toast = useToast();
+  const [me, setMe] = useState<Me | null>(null);
+  const [demo, setDemo] = useState(false);
+  const [demoSheets, setDemoSheets] = useState('');
+  const [data, setData] = useState<any>(null);
+  const [tab, setTab] = useState('overview');
+  const [viewAs, setViewAs] = useState('');
+  // Admins who also own a pool switch between the Admin workspace and their own PSM workspace.
+  const [mode, setMode] = useState<'admin' | 'psm'>('admin');
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [history, setHistory] = useState<string | null>(null);
+  const [taskKey, setTaskKey] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [bell, setBell] = useState(false);
+  const [search, setSearch] = useState('');
+  const [dark, setDark] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [, setTick] = useState(0);
+  const since = useRef('');
+  const psmMode = !!me && me.role === 'ADMIN' && mode === 'psm';
+  const scopeAs = psmMode ? me!.email : viewAs;
+
+  const load = useCallback(async () => {
+    try {
+      const d = await api('GET', `dashboard${scopeAs ? `?viewAs=${encodeURIComponent(scopeAs)}` : ''}`);
+      since.current = d.generatedAt;
+      setData(d);
+    } catch (e: any) { toast(e.message, true); }
+  }, [scopeAs, toast]);
+
+  useEffect(() => {
+    api('GET', 'me').then((r) => { if (r.user?.role === 'ADMIN' && localStorage.getItem('psm-mode') === 'psm') setMode('psm'); setMe(r.user); setDemo(r.demo); setDemoSheets(r.demoSheets ?? ''); }).catch(() => { window.location.href = '/login'; });
+  }, []);
+  useEffect(() => { if (me) load(); }, [me, load]);
+
+  // Live updates: every 15 s ask "anything new since I loaded?"; refresh + pop-up when yes.
+  useEffect(() => {
+    if (!me) return;
+    const poll = async () => {
+      if (document.hidden || !since.current) return;
+      try {
+        const u = await api('GET', `updates?since=${encodeURIComponent(since.current)}${scopeAs ? `&viewAs=${encodeURIComponent(scopeAs)}` : ''}`);
+        if (u.newCount > 0) {
+          const msg = `${u.newCount} new update${u.newCount > 1 ? 's' : ''}: ${u.latest[u.latest.length - 1] ?? ''}`;
+          toast(msg);
+          if ('Notification' in window && Notification.permission === 'granted') {
+            try { new Notification(`PSM Dashboard: ${u.newCount} new update${u.newCount > 1 ? 's' : ''}`, { body: u.latest.join('\n') }); } catch { /* ignore */ }
+          }
+          load();
+        } else {
+          setData((d: any) => (d ? { ...d, lastSyncAt: u.lastSyncAt, unreadCount: u.unreadCount } : d));
+        }
+      } catch { /* offline: next poll */ }
+    };
+    const t = setInterval(poll, POLL_MS);
+    const vis = () => { if (!document.hidden) poll(); };
+    document.addEventListener('visibilitychange', vis);
+    const clock = setInterval(() => setTick((x) => x + 1), 30_000);
+    return () => { clearInterval(t); clearInterval(clock); document.removeEventListener('visibilitychange', vis); };
+  }, [me, scopeAs, load, toast]);
+
+  const askNotify = () => { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {}); };
+
+  async function checkNow() {
+    askNotify();
+    setChecking(true);
+    try {
+      const r = await api('POST', 'sync/check');
+      toast(r.status === 'RECENT' ? 'Checked less than 30 seconds ago — showing the latest data'
+        : r.status === 'SKIPPED_LOCKED' ? 'A check is already running — results appear in a moment'
+        : `Checked ${r.read} changed sheet(s): ${r.changes} update(s)` + (r.onboarded?.length ? `, ${r.onboarded.length} new compan${r.onboarded.length > 1 ? 'ies' : 'y'} added` : ''));
+      await load();
+    } catch (e: any) { toast(e.message, true); }
+    setChecking(false);
+  }
+
+  async function markRead(ids: string[] | 'ALL') {
+    try { const r = await api('POST', 'notifications/read', { ids }); toast(`${r.marked} marked as read`); load(); }
+    catch (e: any) { toast(e.message, true); }
+  }
+
+  async function simulate() {
+    try {
+      const r = await api('POST', 'demo/simulate');
+      toast(`Demo: ${r.label}. The portal picks it up on its next check (within a minute) — or press “Check now”.`);
+    } catch (e: any) { toast(e.message, true); }
+  }
+
+  async function logout() {
+    await api('POST', 'auth/logout').catch(() => {});
+    window.location.href = '/login';
+  }
+
+  const go = (t: string, f?: Partial<Filters>) => { setTab(t); setTaskKey(null); setMenu(false); setBell(false); if (f) setFilters({ ...NO_FILTERS, ...f }); window.scrollTo(0, 0); };
+
+  // Theme: OS preference by default; the toggle stores an explicit choice.
+  useEffect(() => {
+    const saved = localStorage.getItem('psm-theme');
+    setDark(saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches);
+  }, []);
+  function toggleTheme() {
+    const next = !dark;
+    setDark(next);
+    document.documentElement.dataset.theme = next ? 'dark' : 'light';
+    localStorage.setItem('psm-theme', next ? 'dark' : 'light');
+  }
+  // "/" focuses the search box
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      const t = e.target;
+      if (e.key === '/' && !(t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement)) { e.preventDefault(); searchRef.current?.focus(); }
+    };
+    document.addEventListener('keydown', k);
+    return () => document.removeEventListener('keydown', k);
+  }, []);
+
+  if (!me) return <div className="boot"><div className="sk" style={{ width: 220, height: 14 }} /></div>;
+  const realAdmin = me.role === 'ADMIN';
+  const isAdmin = realAdmin && !psmMode; // what the UI shows: the admin workspace, or (in PSM mode) a normal PSM view
+  const switchMode = (m: 'admin' | 'psm') => {
+    if (m === mode) return;
+    localStorage.setItem('psm-mode', m); setMode(m); setViewAs(''); setData(null); since.current = '';
+    setTab('overview'); setTaskKey(null); setFilters(NO_FILTERS); setMenu(false); window.scrollTo(0, 0);
+  };
+  const allScope = !!data && data.scope === null;
+  const psms: any[] = data?.admin?.psms ?? [];
+  const unread = data?.unreadCount || 0;
+  const failing: any[] = isAdmin ? [
+    ...(data?.admin?.syncHealth ?? []).filter((h: any) => /FAIL/.test(h.lastStatus || '')).map((h: any) => ({ companyId: h.companyId, company: h.company, reason: `last check failed — ${h.errors || 'see Companies & sync'}` })),
+    ...(data?.admin?.setupFailures ?? []).map((f: any) => ({ ...f, reason: `could not be set up — ${f.reason}` })),
+  ] : [];
+  const taskIssues: any[] = isAdmin ? data?.admin?.taskIssues ?? [] : [];
+  const attention = isAdmin && data?.admin ? (data.admin.unassigned > 0 ? 1 : 0) + (data.admin.dataIssues?.length || 0) + failing.length + taskIssues.length : 0;
+  const openTask = (k: string) => { setBell(false); setTab('tasks'); setMenu(false); setTaskKey(k); };
+
+  const nav: [string, string, string, (string | number)?][] = [
+    ['overview', 'Overview', 'home'],
+    ['notifications', 'Notifications', 'bell', unread || undefined],
+    ['tasks', 'Shortlisting tasks', 'target', data?.tasks?.open || undefined],
+    ['candidates', allScope ? 'All candidates' : 'My candidates', 'users'],
+    ['pool', isAdmin ? 'Pools' : 'My pool', 'pool'],
+    ['companies', 'Companies', 'building'],
+    ['preparation', 'Preparation', 'book', data?.overview?.preparation || undefined],
+  ];
+  const adminNav: [string, string, string, (string | number)?][] = [
+    ['admin-users', 'Users & access', 'shield'], ['admin-companies', 'Companies & sync', 'sheet', failing.length || undefined],
+    ['admin-settings', 'Settings & imports', 'gear'], ['admin-audit', 'Pool change log', 'log'],
+  ];
+  const SUB: Record<string, string> = {
+    overview: allScope ? 'Everything across all PSMs' : 'Your candidates at a glance',
+    notifications: 'New shortlisting tasks and status changes from the sheets',
+    tasks: allScope ? 'Every company in the PSM task sheet — who has it, what is due' : 'Companies the ISEs assigned to you — update Input, Output and logic here',
+    candidates: 'Every company application of the candidates in scope',
+    pool: isAdmin ? 'Who owns which candidate (by mobile number)' : 'Add, edit or remove candidates in your pool',
+    companies: 'Progress per company and role',
+    preparation: 'Cleared a round — prepare them for the next one',
+    'admin-users': 'Who can sign in, and as what', 'admin-companies': 'Company sheets, mappings and sync health',
+    'admin-settings': 'Main Spreadsheet, assignment sheet and imports', 'admin-audit': 'Every pool change: who, when, before → after',
+  };
+  const title = [...nav, ...adminNav].find((n) => n[0] === tab)?.[1] ?? '';
+  const lastSync = parseIst(data?.lastSyncAt);
+  const stale = !lastSync || Date.now() - lastSync.getTime() > 5 * 60_000;
+  const navBtn = ([k, label, icon, badge]: [string, string, string, (string | number)?]) => (
+    <button key={k} className={'nav' + (tab === k ? ' active' : '')} onClick={() => go(k)}>
+      <Icon name={icon} size={18} /><span className="lbl">{label}</span>
+      {badge ? <span className={'badge' + (k === 'admin-companies' ? ' badge-bad' : '')}>{badge}</span> : null}
+    </button>
+  );
+
+  return (
+    <TaskOpener.Provider value={openTask}>
+    <div className="shell">
+      <aside className={'side' + (menu ? ' open' : '')}>
+        <div className="brand"><span className="brand-mark">PD</span><div><b>PSM Dashboard</b><small>Placements, live</small></div></div>
+        {realAdmin && (
+          <div className="mode-switch" role="tablist" aria-label="Workspace">
+            <button role="tab" aria-selected={!psmMode} className={!psmMode ? 'on' : ''} onClick={() => switchMode('admin')}><Icon name="shield" size={15} /> Admin</button>
+            <button role="tab" aria-selected={psmMode} className={psmMode ? 'on' : ''} onClick={() => switchMode('psm')}><Icon name="user" size={15} /> My PSM work</button>
+          </div>
+        )}
+        <div className="nav-group">{psmMode ? 'My PSM work' : 'Workspace'}</div>
+        {nav.map(navBtn)}
+        {isAdmin && <div className="nav-group">Admin</div>}
+        {isAdmin && adminNav.map(navBtn)}
+        <div className="side-foot">
+          <Avatar name={me.name} />
+          <div className="who"><b>{me.name}</b><span title={me.email}>{realAdmin ? (psmMode ? 'Admin · PSM view' : 'Admin') : 'PSM'} · {me.email}</span></div>
+          <button className="btn ghost icon" title="Sign out" aria-label="Sign out" onClick={logout}><Icon name="logout" size={16} /></button>
+        </div>
+      </aside>
+      <div className="main">
+        {demo && (
+          <div className="demo-bar">
+            {demoSheets === 'link' ? (
+              <><b>Demo mode</b><span>Real Google Sheets (read-only, via their share link) · demo database in memory. Edit a company sheet — it shows up here within a minute.</span></>
+            ) : (
+              <><b>Demo mode</b><span>Sample data in memory — no Google sheets involved.</span>
+                <button className="btn sm" onClick={simulate}>Simulate an ISE update</button></>
+            )}
+          </div>
+        )}
+        <header className="top">
+          <button className="btn ghost icon menu-btn" aria-label="Menu" onClick={() => setMenu(!menu)}><Icon name="menu" size={18} /></button>
+          <div className="top-title"><h1>{title}</h1><div className="sub">{SUB[tab]}</div></div>
+          <div className="top-right">
+            {!tab.startsWith('admin') && (
+              <form className="search" onSubmit={(e) => { e.preventDefault(); go('candidates', { q: search }); }}>
+                <Icon name="search" size={16} />
+                <input type="search" placeholder="Search candidates…   /" value={search} ref={searchRef} onChange={(e) => setSearch(e.target.value)} />
+              </form>
+            )}
+            {isAdmin && !tab.startsWith('admin') && (
+              <select value={viewAs} onChange={(e) => setViewAs(e.target.value)} aria-label="View as">
+                <option value="">All PSMs</option>
+                {psms.map((p) => <option key={p.email} value={p.email}>View as {p.name}{p.role === 'ADMIN' ? ' (admin)' : ''}</option>)}
+              </select>
+            )}
+            <span className={'live' + (stale ? ' stale' : '')} title="Company sheets are checked automatically every minute">
+              <i />{data?.lastSyncAt ? `Live · ${ago(data.lastSyncAt)}` : 'Waiting for first check'}
+            </span>
+            <button className="btn ghost icon" title="Check sheets now" aria-label="Check sheets now" disabled={checking} onClick={checkNow}>
+              <Icon name="refresh" size={17} className={checking ? 'spin' : ''} /></button>
+            <div className="rel">
+              <button className="btn ghost icon" aria-label="Notifications" onClick={() => setBell(!bell)}><Icon name="bell" size={17} /></button>
+              {unread > 0 && <span className="badge bell-dot">{unread > 99 ? '99+' : unread}</span>}
+              {bell && data && (
+                <div className="pop" onMouseLeave={() => setBell(false)}>
+                  <div className="panel-head"><h3>Notifications</h3><span className="muted">{unread} unread</span><span className="spacer" />
+                    {unread > 0 && !allScope && <button className="link small" onClick={() => markRead('ALL')}>Mark all read</button>}</div>
+                  {data.notifications.length ? <div className="feed">{data.notifications.slice(0, 6).map((n: any) => (
+                    <FeedItem key={n.id} n={n} openHistory={(m) => { setBell(false); setHistory(m); }} allScope={allScope} markRead={markRead} />))}</div>
+                    : <Empty icon="inbox">No notifications yet.</Empty>}
+                  <div style={{ padding: 10, textAlign: 'center', borderTop: '1px solid var(--line-2)' }}>
+                    <button className="link small" onClick={() => go('notifications')}>Open all notifications</button></div>
+                </div>
+              )}
+            </div>
+            <button className="btn ghost icon" title="Light / dark" aria-label="Toggle theme" onClick={toggleTheme}><Icon name={dark ? 'sun' : 'moon'} size={17} /></button>
+          </div>
+        </header>
+        <main className="content" onClick={() => { if (menu) setMenu(false); }}>
+          {!data && !tab.startsWith('admin') ? (
+            <div className="grid kpis">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="sk" style={{ height: 118 }} />)}</div>
+          ) : (
+            <>
+              {isAdmin && tab === 'overview' && attention > 0 && (
+                <div className="alert" style={{ marginBottom: 18 }}>
+                  <Icon name="shield" size={18} />
+                  <div style={{ flex: 1 }}>
+                    <b>Needs attention</b>
+                    {data.admin.unassigned > 0 && <div><button className="link" onClick={() => go('pool')}>{data.admin.unassigned} candidate(s) have no PSM</button> — their updates are recorded, but nobody is notified until they are assigned.</div>}
+                    {failing.map((h: any) => (
+                      <div key={h.companyId + h.reason}><button className="link" onClick={() => go('admin-companies')}>{h.company}</button>: {h.reason}</div>))}
+                    {taskIssues.slice(0, 6).map((t: any) => (
+                      <div key={t.company + t.psm}><button className="link" onClick={() => go('tasks')}>{t.company}</button>: task sheet says “{t.psm}”, which matches no user — add them in <button className="link" onClick={() => go('admin-users')}>Users &amp; access</button> with exactly that name.</div>))}
+                    {data.admin.dataIssues.slice(0, 8).map((d: string, i: number) => <div key={i} className="small">{d}</div>)}
+                  </div>
+                </div>
+              )}
+              {tab === 'overview' && <Overview data={data} openHistory={setHistory} allScope={allScope} go={go} markRead={markRead} me={me} />}
+              {tab === 'tasks' && <Tasks key={mode + scopeAs} scopeAs={scopeAs} adminView={isAdmin} stamp={data.generatedAt} onChanged={load} openKey={taskKey} setOpenKey={setTaskKey} />}
+              {tab === 'notifications' && <Notifications data={data} openHistory={setHistory} allScope={allScope} markRead={markRead} />}
+              {tab === 'candidates' && <Candidates data={data} openHistory={setHistory} allScope={allScope} filters={filters} setFilters={setFilters} />}
+              {tab === 'pool' && <Pool key={mode} me={{ ...me, role: isAdmin ? 'ADMIN' : 'PSM' }} psms={psms} openHistory={setHistory} onChanged={load} />}
+              {tab === 'companies' && <CompanyTracking data={data} openHistory={setHistory} allScope={allScope} go={go} />}
+              {tab === 'preparation' && <PrepTable rows={data.preparation} openHistory={setHistory} allScope={allScope} />}
+              {tab === 'admin-users' && <Users me={me} />}
+              {tab === 'admin-companies' && <CompaniesAdmin onChanged={load} />}
+              {tab === 'admin-settings' && <SettingsAdmin onChanged={load} />}
+              {tab === 'admin-audit' && <AuditLog />}
+            </>
+          )}
+        </main>
+      </div>
+      {history && <HistoryModal mobile={history} onClose={() => setHistory(null)} />}
+    </div>
+    </TaskOpener.Provider>
+  );
+}

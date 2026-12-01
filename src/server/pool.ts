@@ -1,0 +1,274 @@
+/**
+ * Assigned-pool management. The portal is the master for pools.
+ * Rules (enforced here, on the server):
+ *  - a PSM manages only their own pool; an admin manages every pool
+ *  - a mobile exists once (database UNIQUE): a candidate can never have two owners
+ *  - a candidate owned by another PSM cannot be added — an admin transfers it
+ *  - a candidate with no PSM (unassigned) can be claimed by a PSM
+ *  - the mobile can be edited only while no company activity is tracked for it (history is keyed by mobile)
+ *  - removing keeps the record (tracking stops); adding the same mobile again restores it
+ *  - every change is written to pool_audit with before → after
+ */
+import { CONFIG, cellText, formatId, normalizeMobile, parseIdNumber, type Caller, type Row } from '@/core';
+import { q, tx, type Q } from './db';
+import { badRequest, conflict, forbidden, notFound } from './errors';
+
+const isAdmin = (c: Caller) => c.role === 'ADMIN';
+
+export interface CandidateInput { name?: string; mobile?: string; email?: string; notes?: string; psmEmail?: string }
+
+function clean(s: unknown, max = 200) {
+  return cellText(s).replace(/\s+/g, ' ').slice(0, max);
+}
+
+function validEmail(e: string) {
+  return !e || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+}
+
+async function audit(db: Q, candidateId: number, action: string, by: string, before: Row | null, after: Row | null) {
+  await db.query(
+    `insert into psm_tracker.pool_audit (candidate_id, action, changed_by, before_json, after_json) values ($1, $2, $3, $4, $5)`,
+    [candidateId, action, by, before ? JSON.stringify(before) : null, after ? JSON.stringify(after) : null],
+  );
+}
+
+const PUBLIC_FIELDS = ['code', 'name', 'mobile', 'email', 'psm_email', 'active', 'notes'];
+const pick = (r: Row) => Object.fromEntries(PUBLIC_FIELDS.map((k) => [k, r[k] ?? null]));
+
+async function getCandidate(id: number, db: Q = { query: q } as Q) {
+  const r = await db.query(`select * from psm_tracker.candidates where id = $1`, [id]);
+  if (!r.rows[0]) throw notFound('Candidate not found.');
+  return r.rows[0];
+}
+
+async function ownerName(email: string | null) {
+  if (!email) return 'no one (unassigned)';
+  const r = await q(`select name from psm_tracker.users where email = $1`, [email]);
+  return r.rows[0]?.name ?? email;
+}
+
+async function hasHistory(mobile: string) {
+  const r = await q(`select count(*)::int as n from psm_tracker.snapshots where mobile = $1`, [mobile]);
+  return r.rows[0].n > 0;
+}
+
+async function activePsm(email: string) {
+  const r = await q(`select email from psm_tracker.users where email = $1 and active = true`, [email.toLowerCase()]);
+  if (!r.rows[0]) throw badRequest(`${email} is not an active user.`);
+  return r.rows[0].email as string;
+}
+
+/**
+ * The candidate changed owner (transfer, or another PSM restoring a removed candidate): their notifications move
+ * with them, read state kept, so the previous PSM no longer sees this candidate and nothing is re-notified.
+ * '' = unassigned (visible to admins only).
+ */
+async function moveNotifications(db: Q, mobile: string, to: string | null) {
+  await db.query(`update psm_tracker.notifications set psm_email = $2 where mobile = $1 and psm_email <> $2`, [mobile, to ?? '']);
+}
+
+async function nextCode(): Promise<string> {
+  const r = await q(`select code from psm_tracker.candidates`);
+  const max = r.rows.reduce((m, x) => Math.max(m, parseIdNumber(x.code, CONFIG.ID.CANDIDATE_PREFIX)), 0);
+  return formatId(CONFIG.ID.CANDIDATE_PREFIX, max + 1);
+}
+
+/** Pool list. scope: 'mine' (default), or for admins 'all' | 'unassigned' | '<psm email>'. */
+export async function listPool(caller: Caller, scope = 'mine') {
+  let where = 'c.psm_email = $1', params: unknown[] = [caller.email];
+  if (isAdmin(caller) && scope !== 'mine') {
+    if (scope === 'all') { where = 'true'; params = []; }
+    else if (scope === 'unassigned') { where = 'c.psm_email is null and c.active = true'; params = []; }
+    else { where = 'c.psm_email = $1'; params = [scope.toLowerCase()]; }
+  }
+  const r = await q(
+    `select c.id, c.code, c.name, c.mobile, c.email, c.external_id, c.psm_email, c.active, c.notes, c.updated_at, c.updated_by,
+            u.name as psm_name
+       from psm_tracker.candidates c left join psm_tracker.users u on u.email = c.psm_email
+      where ${where} order by c.active desc, c.name`, params);
+  const tracked = await q(`select mobile, count(*)::int as n from psm_tracker.snapshots group by mobile`);
+  const apps = new Map(tracked.rows.map((t) => [t.mobile, t.n]));
+  return r.rows.map((c) => ({
+    id: Number(c.id), code: c.code, name: c.name, mobile: c.mobile, email: c.email ?? '', externalId: c.external_id ?? '',
+    psmEmail: c.psm_email ?? '', psmName: c.psm_name ?? '', active: c.active, notes: c.notes ?? '',
+    updatedAt: c.updated_at ? new Date(c.updated_at).toISOString() : '', updatedBy: c.updated_by ?? '',
+    applications: apps.get(c.mobile) ?? 0, mobileLocked: (apps.get(c.mobile) ?? 0) > 0,
+  }));
+}
+
+export async function addCandidate(caller: Caller, input: CandidateInput) {
+  const name = clean(input.name);
+  const m = normalizeMobile(input.mobile);
+  const email = clean(input.email).toLowerCase();
+  if (!name) throw badRequest('Name is required.');
+  if (!m.value) throw badRequest(m.status === 'missing' ? 'Mobile number is required.' : `"${cellText(input.mobile)}" is not a valid mobile number.`);
+  if (m.status === 'multiple') throw badRequest('Enter one mobile number only.');
+  if (!validEmail(email)) throw badRequest('Email address is not valid.');
+  const owner = isAdmin(caller) && input.psmEmail !== undefined
+    ? (input.psmEmail ? await activePsm(input.psmEmail) : null)
+    : caller.email;
+
+  const existing = (await q(`select * from psm_tracker.candidates where mobile = $1`, [m.value])).rows[0];
+  if (existing) {
+    if (existing.active && existing.psm_email && existing.psm_email !== owner) {
+      if (!isAdmin(caller)) throw conflict(`${existing.name} (${m.value}) is already in ${await ownerName(existing.psm_email)}'s pool. Ask an admin to transfer.`);
+      throw conflict(`${existing.name} (${m.value}) is already in ${await ownerName(existing.psm_email)}'s pool — use Transfer instead.`);
+    }
+    if (existing.active && existing.psm_email === owner) throw conflict(`${existing.name} (${m.value}) is already in this pool.`);
+    // Unassigned (claim) or removed earlier (restore): take it over, keep its code and history.
+    return tx(async (db) => {
+      const before = pick(existing);
+      const notes = clean(input.notes, 1000);
+      await db.query(
+        `update psm_tracker.candidates set psm_email = $2, active = true, name = $3, email = $4, notes = $5,
+                updated_at = now(), updated_by = $6 where id = $1`,
+        [existing.id, owner, name, email || existing.email, notes || existing.notes, caller.email]);
+      if (existing.psm_email !== owner) await moveNotifications(db, existing.mobile, owner);
+      const after = pick(await getCandidate(existing.id, db));
+      await audit(db, existing.id, existing.active ? 'CLAIM' : 'RESTORE', caller.email, before, after);
+      return { id: Number(existing.id), ...after };
+    });
+  }
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await tx(async (db) => {
+        const code = await nextCode();
+        const r = await db.query(
+          `insert into psm_tracker.candidates (code, name, mobile, mobile_raw, email, psm_email, active, notes, created_by, updated_by)
+           values ($1, $2, $3, $4, $5, $6, true, $7, $8, $8) returning *`,
+          [code, name, m.value, m.raw, email || null, owner, clean(input.notes, 1000) || null, caller.email]);
+        const row = r.rows[0];
+        await audit(db, row.id, 'ADD', caller.email, null, pick(row));
+        return { id: Number(row.id), ...pick(row) };
+      });
+    } catch (e: any) {
+      if (e?.code === '23505' && /code/.test(e?.constraint ?? e?.detail ?? e?.message ?? '') && attempt < 2) continue; // code race: retry
+      if (e?.code === '23505' || /duplicate|unique/i.test(e?.message ?? '')) throw conflict('This mobile number was just added by someone else — refresh and try again.');
+      throw e;
+    }
+  }
+  throw conflict('Could not allocate a candidate code — try again.');
+}
+
+function assertCanEdit(caller: Caller, row: Row) {
+  if (isAdmin(caller)) return;
+  if (row.psm_email !== caller.email) throw forbidden('You can only change candidates in your own pool.');
+}
+
+export async function updateCandidate(caller: Caller, id: number, input: CandidateInput) {
+  const row = await getCandidate(id);
+  assertCanEdit(caller, row);
+  const next: Row = {};
+  if (input.name !== undefined) { const n = clean(input.name); if (!n) throw badRequest('Name cannot be empty.'); next.name = n; }
+  if (input.email !== undefined) { const e = clean(input.email).toLowerCase(); if (!validEmail(e)) throw badRequest('Email address is not valid.'); next.email = e || null; }
+  if (input.notes !== undefined) next.notes = clean(input.notes, 1000) || null;
+  if (input.mobile !== undefined) {
+    const m = normalizeMobile(input.mobile);
+    if (!m.value || m.status === 'multiple') throw badRequest('Enter one valid mobile number.');
+    if (m.value !== row.mobile) {
+      if (await hasHistory(row.mobile)) {
+        throw conflict('This candidate already has company activity tracked under the current mobile, so it cannot be changed. Remove and re-add the candidate if the number was wrong.');
+      }
+      const taken = (await q(`select name, psm_email from psm_tracker.candidates where mobile = $1`, [m.value])).rows[0];
+      if (taken) throw conflict(`${m.value} already belongs to ${taken.name} (${await ownerName(taken.psm_email)}).`);
+      next.mobile = m.value; next.mobile_raw = m.raw;
+    }
+  }
+  if (!Object.keys(next).length) return pick(row);
+  return tx(async (db) => {
+    const keys = Object.keys(next);
+    await db.query(
+      `update psm_tracker.candidates set ${keys.map((k, i) => `${k} = $${i + 2}`).join(', ')}, updated_at = now(), updated_by = $${keys.length + 2} where id = $1`,
+      [id, ...keys.map((k) => next[k]), caller.email]);
+    const after = pick(await getCandidate(id, db));
+    await audit(db, id, 'EDIT', caller.email, pick(row), after);
+    return after;
+  });
+}
+
+export async function removeCandidate(caller: Caller, id: number) {
+  const row = await getCandidate(id);
+  assertCanEdit(caller, row);
+  if (!row.active) return pick(row);
+  return tx(async (db) => {
+    await db.query(`update psm_tracker.candidates set active = false, updated_at = now(), updated_by = $2 where id = $1`, [id, caller.email]);
+    const after = pick(await getCandidate(id, db));
+    await audit(db, id, 'REMOVE', caller.email, pick(row), after);
+    return after;
+  });
+}
+
+/** Admin only: move a candidate to another PSM (or to no one with toEmail = ''). History moves with them. */
+export async function transferCandidate(caller: Caller, id: number, toEmail: string) {
+  if (!isAdmin(caller)) throw forbidden('Only an admin can transfer candidates.');
+  const row = await getCandidate(id);
+  const to = toEmail ? await activePsm(toEmail) : null;
+  return tx(async (db) => {
+    await db.query(`update psm_tracker.candidates set psm_email = $2, active = true, updated_at = now(), updated_by = $3 where id = $1`, [id, to, caller.email]);
+    await moveNotifications(db, row.mobile, to);
+    const after = pick(await getCandidate(id, db));
+    await audit(db, id, 'TRANSFER', caller.email, pick(row), after);
+    return after;
+  });
+}
+
+export async function candidateAudit(caller: Caller, id: number) {
+  const row = await getCandidate(id);
+  assertCanEdit(caller, row);
+  const r = await q(`select action, changed_by, changed_at, before_json, after_json from psm_tracker.pool_audit where candidate_id = $1 order by id desc`, [id]);
+  return r.rows.map((a) => ({
+    action: a.action, by: a.changed_by, at: new Date(a.changed_at).toISOString(),
+    before: typeof a.before_json === 'string' ? JSON.parse(a.before_json) : a.before_json,
+    after: typeof a.after_json === 'string' ? JSON.parse(a.after_json) : a.after_json,
+  }));
+}
+
+/**
+ * Admin: import the mentor-wise assignment sheet. Adds candidates whose mobile is not in the portal yet;
+ * fills the PSM of unassigned ones. NEVER overwrites portal edits or moves an owned candidate.
+ */
+export async function importAssignments(caller: Caller, values: any[][], onlyMentor = '') {
+  if (!isAdmin(caller)) throw forbidden();
+  const { planAssignmentImport } = await import('@/core');
+  const users = (await q(`select email, name, role, active from psm_tracker.users`)).rows
+    .map((u) => ({ Email: u.email, Name: u.name, Role: u.role, Active: u.active ? 'TRUE' : 'FALSE' }));
+  const existing = (await q(`select c.*, u.name as psm_name from psm_tracker.candidates c left join psm_tracker.users u on u.email = c.psm_email`)).rows
+    .map((c, i) => ({ _row: i + 2, _id: c.id, Candidate_Name: c.name, Mobile_Number: c.mobile, Assigned_PSM: c.psm_name ?? '', PSM_Email: c.psm_email ?? '' }));
+  const plan = planAssignmentImport(values, existing, users, '', onlyMentor);
+  const known = new Set(users.map((u) => u.Email));
+  let added = 0, filled = 0, unassigned = 0;
+  for (const a of plan.add) {
+    const psm = known.has(a.PSM_Email) ? a.PSM_Email : null;
+    if (!psm) unassigned++;
+    try {
+      await tx(async (db) => {
+        const code = await nextCode();
+        const r = await db.query(
+          `insert into psm_tracker.candidates (code, name, mobile, mobile_raw, email, external_id, psm_email, active, notes, created_by, updated_by)
+           values ($1, $2, $3, $4, $5, $6, $7, true, $8, $9, $9) returning *`,
+          [code, a.Candidate_Name, a.Mobile_Number, a.Mobile_Raw, a.Email || null, (a.Notes.match(/User ID (\S+)\)/) ?? [])[1] ?? null,
+            psm, psm ? null : `Mentor "${a.Assigned_PSM}" is not a user yet`, caller.email]);
+        await audit(db, r.rows[0].id, 'IMPORT', caller.email, null, pick(r.rows[0]));
+      });
+      added++;
+    } catch (e: any) {
+      if (!/duplicate|unique/i.test(e?.message ?? '')) throw e;
+    }
+  }
+  for (const f of plan.fill) {
+    const ex = existing.find((x) => x._row === f.row);
+    if (!ex || !known.has(f.values.PSM_Email)) continue;
+    await tx(async (db) => {
+      const before = pick(await getCandidate(ex._id, db));
+      await db.query(`update psm_tracker.candidates set psm_email = $2, updated_at = now(), updated_by = $3 where id = $1 and psm_email is null`, [ex._id, f.values.PSM_Email, caller.email]);
+      await audit(db, ex._id, 'IMPORT', caller.email, before, pick(await getCandidate(ex._id, db)));
+    });
+    filled++;
+  }
+  return {
+    added, filled, alreadyPresent: plan.skipped, noMentor: plan.noMentor, unassigned,
+    unknownMentors: Object.keys(plan.unknownMentors), conflicts: plan.conflicts.slice(0, 50), invalid: plan.invalid.slice(0, 50),
+    perMentor: plan.mentors,
+  };
+}

@@ -1,0 +1,236 @@
+/**
+ * Phase 2: the "Edge Team PC || PSM Task Coordination" sheet (made-up companies, real column layout).
+ * ISE adds a row + picks a PSM → that PSM is notified once; the PSM submits Input/Output/Logic/Delivered in the
+ * portal → exactly those 4 cells are written to the row found by Job ID; everything else is untouched.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { runSync } from '../src/server/sync';
+import { parseSheetDate, parseTaskSheet, safeCell, taskStatus } from '../src/server/tasks';
+import { world } from './helpers';
+
+const TASKS = 'task_sheet_0000000000000000000000000000';
+const HEADER = ['Date', 'Job ID', 'Product', 'Company Name', 'PC', 'CRM', 'Tech Stack', 'Hubspot Link', 'Company remarks/Shortlisting remarks ',
+  'Internal Sheets', 'JD', 'Assigned Date & Time', 'Expected Deadline (Timeline)', 'No. of Openings (ISE / PC)', 'No. of Profiles Required',
+  'Proposed Shortlisting Mechanism', 'Task Done by (PSM)', 'Input (Unique Applications)', 'Output (Shortlisted)', 'Shortlisting Logic / Waterfall',
+  'Task Delivered Date & Time', 'Actual TAT (hours)', 'SLA Available (hours)', 'SLA Status', 'SLA Variance (hours)', 'Profiles Shared %',
+  'Shortlisting Status', 'Shortlisting Remarks (Optional)', 'Reason for Shortfall', 'Employer Accepted Profiles', 'Employer Acceptance %',
+  'Process Status', 'Process Remarks (Optional)', 'Selects', 'Shortlisting Check', 'Process Check'];
+const COL = (name: string) => HEADER.indexOf(name);
+
+function row(job: string, company: string, psm: string, extra: Partial<Record<string, string>> = {}) {
+  const r = HEADER.map(() => '');
+  const set = (h: string, v: string) => { r[COL(h)] = v; };
+  set('Date', '30 Nov 2026'); set('Job ID', job); set('Product', 'Edge , Academy'); set('Company Name', company);
+  set('Tech Stack', 'Python, FastAPI, MySQL'); set('Hubspot Link', 'https://app.hubspot.com/x/' + job);
+  set('Company remarks/Shortlisting remarks ', 'Share IIT/NIT profiles'); set('Internal Sheets', 'https://docs.google.com/spreadsheets/d/internal_' + job);
+  set('JD', 'https://docs.google.com/document/d/jd_' + job); set('Assigned Date & Time', '11/26/2026');
+  set('Expected Deadline (Timeline)', '11/27/2026 16:00:00'); set('No. of Openings (ISE / PC)', '2'); set('No. of Profiles Required', '15');
+  set('Task Done by (PSM)', psm); set('Actual TAT (hours)', '=IF(U2="","",(U2-L2)*24)'); set('Process Status', 'Open / not completed');
+  for (const [h, v] of Object.entries(extra)) set(h, v!);
+  return r;
+}
+
+async function setup(rows: string[][]) {
+  const w = await world();
+  await w.sql(`insert into psm_tracker.settings (key, value) values ('task_sheet_id', $1)`, [TASKS]);
+  w.src.add(TASKS, [{ title: 'Sheet1', values: [HEADER, ...rows] }]);
+  return w;
+}
+const taskNotes = (w: any, email: string) =>
+  w.sql(`select company_name, message from psm_tracker.notifications where type = 'TASK_ASSIGNED' and psm_email = $1 order by company_name`, [email]);
+
+test('parse: the real header, focus fields and the other columns', () => {
+  const p = parseTaskSheet([HEADER, row('job-1', 'ABC', 'PSM 1'), HEADER.map(() => '')]);
+  assert.equal(p.tasks.length, 1);
+  const t = p.tasks[0];
+  assert.equal(t.key, 'J:job-1');
+  assert.equal(t.row, 2);
+  assert.equal(t.values.company, 'ABC');
+  assert.equal(t.values.remarks, 'Share IIT/NIT profiles');
+  assert.equal(t.values.openings, '2');
+  assert.equal(t.values.profiles, '15');
+  assert.equal(t.values.psm, 'PSM 1');
+  assert.equal(t.other['Process Status'], 'Open / not completed');
+  assert.deepEqual(p.warnings, []);
+  assert.equal(p.cols.input, COL('Input (Unique Applications)'));
+  assert.equal(p.cols.delivered, COL('Task Delivered Date & Time'));
+});
+
+test('dates and status: US dates from the sheet, ISO, "30 Nov 2026", date-only = end of day', () => {
+  const ist = (s: string) => new Date(parseSheetDate(s)!).toISOString();
+  assert.equal(ist('11/30/2026 16:00:00'), '2026-11-30T10:30:00.000Z');
+  assert.equal(ist('2026-11-30 16:00'), '2026-11-30T10:30:00.000Z');
+  assert.equal(ist('30 Nov 2026'), '2026-11-30T18:29:59.000Z');
+  assert.equal(ist('30/11/2026 4:00 pm'), '2026-11-30T10:30:00.000Z');
+  assert.equal(parseSheetDate('next week'), null);
+  const now = Date.parse('2026-11-30T09:30:00Z'); // 15:00 IST
+  assert.equal(taskStatus('', '11/30/2026 16:00:00', now), 'DUE_SOON');
+  assert.equal(taskStatus('', '11/30/2026 14:00:00', now), 'OVERDUE');
+  assert.equal(taskStatus('', '12/05/2026', now), 'OPEN');
+  assert.equal(taskStatus('2026-11-30 12:00:00', '11/30/2026 14:00:00', now), 'DELIVERED');
+  assert.equal(taskStatus('', '', now), 'OPEN');
+});
+
+test('safeCell: typed text can never become a formula', () => {
+  assert.equal(safeCell('=IMPORTRANGE("x")'), "'=IMPORTRANGE(\"x\")");
+  assert.equal(safeCell('-python first'), "'-python first");
+  assert.equal(safeCell('+91 only'), "'+91 only");
+  assert.equal(safeCell('-5'), '-5');
+  assert.equal(safeCell('180'), '180');
+  assert.equal(safeCell('Python, FastAPI'), 'Python, FastAPI');
+});
+
+test('new row → the picked PSM is notified once; re-checks, sorting and inserted rows never duplicate', async () => {
+  const w = await setup([row('job-1', 'ABC', 'PSM 1')]);
+  await runSync({ mode: 'quick' });
+  const n1 = await taskNotes(w, 'psm1@example.com');
+  assert.equal(n1.length, 1);
+  assert.match(n1[0].message, /New shortlisting task: ABC — Python, FastAPI, MySQL · deadline 11\/27\/2026 16:00:00/);
+  assert.equal((await taskNotes(w, 'psm2@example.com')).length, 0, 'only the picked PSM');
+
+  await runSync({ mode: 'quick' });
+  await runSync({ mode: 'full' });
+  // ISE inserts a new company ABOVE and re-sorts
+  w.at(10); w.edit(TASKS, 'Sheet1', [HEADER, row('job-2', 'XYZ', 'PSM 2'), row('job-1', 'ABC', 'PSM 1')]);
+  await runSync({ mode: 'quick' });
+  assert.equal((await taskNotes(w, 'psm1@example.com')).length, 1, 'no duplicate for ABC');
+  assert.deepEqual((await taskNotes(w, 'psm2@example.com')).map((n: any) => n.company_name), ['XYZ']);
+  assert.equal((await w.sql(`select count(*)::int as n from psm_tracker.tasks`))[0].n, 2);
+});
+
+test('re-assigning in the dropdown notifies the new PSM once; the PSM sees only their own tasks', async () => {
+  const w = await setup([row('job-1', 'ABC', 'PSM 1')]);
+  await runSync({ mode: 'quick' });
+  w.at(5); w.edit(TASKS, 'Sheet1', [HEADER, row('job-1', 'ABC', 'psm 2')]); // case does not matter
+  await runSync({ mode: 'quick' });
+  assert.equal((await taskNotes(w, 'psm2@example.com')).length, 1);
+  assert.equal((await taskNotes(w, 'psm1@example.com')).length, 1, 'PSM 1 keeps the old one, gets nothing new');
+
+  const mine = await w.api('psm2@example.com', 'GET', 'tasks');
+  assert.equal(mine.status, 200);
+  assert.deepEqual((mine.body as any).tasks.map((t: any) => t.company), ['ABC']);
+  const theirs = await w.api('psm1@example.com', 'GET', 'tasks');
+  assert.deepEqual((theirs.body as any).tasks, [], 'PSM 1 no longer sees it');
+  const peek = await w.api('psm1@example.com', 'GET', 'tasks/' + encodeURIComponent('J:job-1'));
+  assert.equal(peek.status, 404, 'another PSM\'s task looks like a missing one');
+  const all = await w.api('admin@example.com', 'GET', 'tasks');
+  assert.equal((all.body as any).tasks.length, 1);
+  // the notification opens the task
+  const dash = await w.api('psm2@example.com', 'GET', 'dashboard');
+  const note = (dash.body as any).notifications.find((n: any) => n.type === 'TASK_ASSIGNED');
+  assert.equal(note.taskKey, 'J:job-1');
+  assert.equal((dash.body as any).tasks.open, 1);
+});
+
+test('first read: rows already delivered do not notify; unknown dropdown names wait for the user to be added', async () => {
+  const w = await setup([
+    row('old-1', 'Delivered Co', 'PSM 1', { 'Task Delivered Date & Time': '11/20/2026 10:00:00', 'Output (Shortlisted)': '5' }),
+    row('job-9', 'NewCo', 'Gaurav'),
+  ]);
+  await runSync({ mode: 'quick' });
+  assert.equal((await taskNotes(w, 'psm1@example.com')).length, 0, 'history does not flood');
+  const dash = await w.api('admin@example.com', 'GET', 'dashboard');
+  assert.deepEqual((dash.body as any).admin.taskIssues, [{ company: 'NewCo', psm: 'Gaurav' }]);
+
+  // admin adds Gaurav — the sheet itself did not change, the next check still matches and notifies
+  const add = await w.api('admin@example.com', 'POST', 'admin/users', { email: 'gaurav@example.com', name: 'Gaurav', role: 'PSM' });
+  assert.equal(add.status, 200);
+  await runSync({ mode: 'quick' });
+  assert.deepEqual((await taskNotes(w, 'gaurav@example.com')).map((n: any) => n.company_name), ['NewCo']);
+  await runSync({ mode: 'quick' });
+  assert.equal((await taskNotes(w, 'gaurav@example.com')).length, 1);
+});
+
+test('submit → exactly the 4 PSM cells are written to the row found by Job ID (even after the sheet was re-sorted)', async () => {
+  const w = await setup([row('job-1', 'ABC', 'PSM 1'), row('job-2', 'XYZ', 'PSM 2')]);
+  await runSync({ mode: 'quick' });
+  // ISE re-sorts: ABC moves from row 2 to row 3
+  w.at(5); w.edit(TASKS, 'Sheet1', [HEADER, row('job-2', 'XYZ', 'PSM 2'), row('job-1', 'ABC', 'PSM 1')]);
+  const before = JSON.parse(JSON.stringify((w.src as any).files.get(TASKS).tabs[0].values));
+
+  const r = await w.api('psm1@example.com', 'POST', 'tasks/' + encodeURIComponent('J:job-1') + '/submit',
+    { input: '180', output: '6', logic: '=python + fastapi first, then mysql', delivered: '2026-11-26T15:30' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const task = (r.body as any).task;
+  assert.equal(task.write.status, 'WRITTEN');
+  assert.equal(task.status, 'DELIVERED');
+
+  const after = (w.src as any).files.get(TASKS).tabs[0].values;
+  assert.equal(after[2][COL('Input (Unique Applications)')], '180');
+  assert.equal(after[2][COL('Output (Shortlisted)')], '6');
+  assert.equal(after[2][COL('Shortlisting Logic / Waterfall')], "'=python + fastapi first, then mysql");
+  assert.equal(after[2][COL('Task Delivered Date & Time')], '2026-11-26 15:30:00');
+  // nothing else changed: other row, formulas, ISE columns
+  const changed: string[] = [];
+  after.forEach((r: string[], i: number) => r.forEach((v, j) => { if ((before[i]?.[j] ?? '') !== v) changed.push(`${i + 1}:${HEADER[j]}`); }));
+  assert.deepEqual(changed.sort(), ['3:Input (Unique Applications)', '3:Output (Shortlisted)', '3:Shortlisting Logic / Waterfall', '3:Task Delivered Date & Time']);
+  assert.equal(w.src.writes.length, 1);
+
+  // edit later: change the output, update again
+  const r2 = await w.api('psm1@example.com', 'POST', 'tasks/' + encodeURIComponent('J:job-1') + '/submit', { input: '180', output: '8', logic: 'python', delivered: '2026-11-26T16:00' });
+  assert.equal((r2.body as any).task.write.status, 'WRITTEN');
+  assert.equal(after[2][COL('Output (Shortlisted)')], '8');
+  const audit = (r2.body as any).audit.map((a: any) => a.action);
+  assert.deepEqual(audit, ['WRITTEN', 'SUBMIT', 'WRITTEN', 'SUBMIT']);
+
+  // another PSM cannot submit it; an admin can
+  const other = await w.api('psm2@example.com', 'POST', 'tasks/' + encodeURIComponent('J:job-1') + '/submit', { input: '1' });
+  assert.equal(other.status, 404);
+  const adm = await w.api('admin@example.com', 'POST', 'tasks/' + encodeURIComponent('J:job-1') + '/submit', { input: '181', output: '8', logic: 'python' });
+  assert.equal((adm.body as any).task.write.status, 'WRITTEN');
+  // empty submission is refused
+  const empty = await w.api('psm1@example.com', 'POST', 'tasks/' + encodeURIComponent('J:job-1') + '/submit', { delivered: '2026-11-26T16:00' });
+  assert.equal(empty.status, 400);
+  // the write did not trigger any new notification
+  assert.equal((await taskNotes(w, 'psm1@example.com')).length, 1);
+});
+
+test('no write access yet → kept as PENDING, shown, and written automatically once access exists', async () => {
+  const w = await setup([row('job-1', 'ABC', 'PSM 1')]);
+  await runSync({ mode: 'quick' });
+  w.src.readOnly.add(TASKS); // service account is only a Viewer
+  const r = await w.api('psm1@example.com', 'POST', 'tasks/' + encodeURIComponent('J:job-1') + '/submit', { input: '180', output: '6', logic: 'python' });
+  const t = (r.body as any).task;
+  assert.equal(t.write.status, 'PENDING');
+  assert.match(t.write.error, /Editor access/);
+  assert.equal(t.status, 'DELIVERED', 'the PSM\'s delivery counts even before the sheet is written');
+  await runSync({ mode: 'quick' });
+  assert.equal((await w.sql(`select write_status from psm_tracker.tasks`))[0].write_status, 'PENDING');
+
+  w.src.readOnly.delete(TASKS); // Editor access granted
+  w.at(3);
+  const s = await runSync({ mode: 'quick' });
+  assert.equal(s.tasks?.writes, 1);
+  const [row2] = (w.src as any).files.get(TASKS).tabs[0].values.slice(1);
+  assert.equal(row2[COL('Input (Unique Applications)')], '180');
+  assert.equal((await w.sql(`select write_status from psm_tracker.tasks`))[0].write_status, 'WRITTEN');
+  // read-only sources (link mode) say so plainly
+  w.src.canWrite = false;
+  const r3 = await w.api('psm1@example.com', 'POST', 'tasks/' + encodeURIComponent('J:job-1') + '/submit', { input: '190', output: '6', logic: 'python' });
+  assert.match((r3.body as any).task.write.error, /Waiting for sheet access/);
+});
+
+test('row deleted from the sheet before the write → FAILED with a clear reason, task hidden', async () => {
+  const w = await setup([row('job-1', 'ABC', 'PSM 1'), row('job-2', 'XYZ', 'PSM 1')]);
+  await runSync({ mode: 'quick' });
+  w.at(5); w.edit(TASKS, 'Sheet1', [HEADER, row('job-2', 'XYZ', 'PSM 1')]);
+  const r = await w.api('psm1@example.com', 'POST', 'tasks/' + encodeURIComponent('J:job-1') + '/submit', { input: '1', output: '1', logic: 'x' });
+  assert.equal((r.body as any).task.write.status, 'FAILED');
+  assert.match((r.body as any).task.write.error, /no longer in the sheet/);
+  await runSync({ mode: 'quick' });
+  const list = await w.api('psm1@example.com', 'GET', 'tasks');
+  assert.deepEqual((list.body as any).tasks.map((t: any) => t.company), ['XYZ']);
+});
+
+test('settings: admins set the task sheet; a missing header is reported, not crashed on', async () => {
+  const w = await setup([row('job-1', 'ABC', 'PSM 1')]);
+  const s = await w.api('admin@example.com', 'PUT', 'admin/settings', { taskSheet: 'https://docs.google.com/spreadsheets/d/other_task_sheet_000000000000000000/edit', taskTab: '' });
+  assert.equal(s.status, 200);
+  assert.equal((s.body as any).task_sheet_id, 'other_task_sheet_000000000000000000');
+  w.src.add('other_task_sheet_000000000000000000', [{ title: 'Sheet1', values: [['just', 'junk']] }]);
+  const r = await runSync({ mode: 'quick' });
+  assert.ok(r.setupErrors.some((e) => /Task sheet: .*no header row/.test(e)), JSON.stringify(r.setupErrors));
+  const psm = await w.api('psm1@example.com', 'PUT', 'admin/settings', { taskSheet: 'x' });
+  assert.equal(psm.status, 403);
+});

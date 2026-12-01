@@ -1,0 +1,425 @@
+'use client';
+import { useCallback, useEffect, useState } from 'react';
+import { api, fmtDateTime } from '@/lib/client';
+import { Empty, Modal, Pill, useToast } from './ui';
+
+// ====================================================================== Users
+export function Users({ me }: { me: { email: string } }) {
+  const toast = useToast();
+  const [users, setUsers] = useState<any[] | null>(null);
+  const [form, setForm] = useState({ email: '', name: '', role: 'PSM' });
+  const load = useCallback(() => { api('GET', 'admin/users').then((r) => setUsers(r.users)).catch((e) => toast(e.message, true)); }, [toast]);
+  useEffect(() => { load(); }, [load]);
+
+  async function add(e: React.FormEvent) {
+    e.preventDefault();
+    try { await api('POST', 'admin/users', form); toast(`${form.email} can now sign in`); setForm({ email: '', name: '', role: 'PSM' }); load(); }
+    catch (err: any) { toast(err.message, true); }
+  }
+  async function patch(u: any, body: any, msg: string) {
+    try { const r = await api('PATCH', `admin/users/${encodeURIComponent(u.email)}`, body); toast(r.user.warning || msg, !!r.user.warning); load(); }
+    catch (err: any) { toast(err.message, true); }
+  }
+
+  return (
+    <>
+      <div className="panel pad">
+        <h2>Give someone access</h2>
+        <form className="form-grid" onSubmit={add}>
+          <label className="field">Work email (their Google account)<input type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
+          <label className="field">Name (as in the mentor sheet)<input type="text" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+          <label className="field">Role<select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}><option value="PSM">PSM</option><option value="ADMIN">Admin</option></select></label>
+          <div><button className="btn">Add user</button></div>
+        </form>
+        <p className="small muted" style={{ marginBottom: 0 }}>They sign in with “Sign in with Google” using this email. Nobody else can get in. Removing access takes effect immediately.</p>
+      </div>
+      <h2>Users</h2>
+      {!users ? <Empty>Loading…</Empty> : (
+        <div className="panel table-wrap"><table>
+          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Pool</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead>
+          <tbody>{users.map((u) => (
+            <tr key={u.email} className={u.active ? '' : 'off'}>
+              <td><b>{u.name}</b></td><td>{u.email}</td><td><Pill label={u.role === 'ADMIN' ? 'Admin' : 'PSM'} kind={u.role} /></td>
+              <td className="num">{u.poolSize}</td><td className="small">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : 'never'}</td>
+              <td>{u.active ? <Pill label="Active" kind="on" /> : <Pill label="No access" />}</td>
+              <td style={{ whiteSpace: 'nowrap' }}>{u.email !== me.email && (<>
+                <button className="btn ghost sm" onClick={() => patch(u, { role: u.role === 'ADMIN' ? 'PSM' : 'ADMIN' }, 'Role changed')}>Make {u.role === 'ADMIN' ? 'PSM' : 'admin'}</button>{' '}
+                {u.active
+                  ? <button className="btn danger sm" onClick={() => { if (confirm(`Remove ${u.name}'s access?`)) patch(u, { active: false }, 'Access removed'); }}>Remove access</button>
+                  : <button className="btn ghost sm" onClick={() => patch(u, { active: true }, 'Access restored')}>Restore access</button>}
+              </>)}</td>
+            </tr>))}</tbody>
+        </table></div>
+      )}
+    </>
+  );
+}
+
+// ====================================================================== Companies
+const FIELDS: [string, string, string?][] = [
+  ['link', 'Google Sheet link — paste a different sheet or tab link to switch (it is set up again automatically)'],
+  ['name', 'Company name'], ['role', 'Role'], ['jobId', 'Job ID'], ['handlingPsm', 'Handled by (PSM shortlisting)'],
+  ['sheetName', 'Tab name'], ['sourceType', 'Format', 'select'], ['candidateNameColumn', 'Name column'], ['mobileNumberColumn', 'Mobile column'],
+  ['emailColumn', 'Email column'], ['stageColumn', 'Stage column (one-column format)'], ['statusColumn', 'Status column (optional)'],
+  ['stageColumns', 'Round columns (Header=Stage | …)'], ['finalStatusColumn', 'Final status column'], ['headerRow', 'Header row number'],
+  ['notes', 'Notes'],
+];
+
+export function CompaniesAdmin({ onChanged }: { onChanged: () => void }) {
+  const toast = useToast();
+  const [rows, setRows] = useState<any[] | null>(null);
+  const [add, setAdd] = useState({ name: '', role: '', jobId: '', link: '', handlingPsm: '' });
+  const [edit, setEdit] = useState<any>(null);
+  const [preview, setPreview] = useState<{ c: any; p?: any; error?: string } | null>(null);
+  const [busy, setBusy] = useState('');
+  const load = useCallback(() => { api('GET', 'admin/companies').then((r) => setRows(r.companies)).catch((e) => toast(e.message, true)); }, [toast]);
+  useEffect(() => { load(); }, [load]);
+
+  async function addCompany(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const r = await api('POST', 'admin/companies', add);
+      toast(`${add.name} added as ${r.id}. Checking it now…`);
+      setAdd({ name: '', role: '', jobId: '', link: '', handlingPsm: '' });
+      await runSync(undefined, 'quick');
+    } catch (err: any) { toast(err.message, true); }
+  }
+  async function runSync(companyId: string | undefined, mode: 'quick' | 'full') {
+    setBusy(companyId ?? mode);
+    try {
+      const r = await api('POST', 'admin/sync', { companyId, mode });
+      const ch = r.companies.reduce((s: number, c: any) => s + c.changes, 0);
+      const failed = r.companies.filter((c: any) => c.status === 'FAILED');
+      toast(r.status === 'SKIPPED_LOCKED' ? 'A check is already running — try again in a moment.'
+        : `Checked ${r.companies.length} compan${r.companies.length === 1 ? 'y' : 'ies'}: ${ch} change(s)` + (r.onboarded.length ? `, ${r.onboarded.length} set up automatically` : '') + (failed.length ? `, ${failed.length} failed` : ''), failed.length > 0);
+      load(); onChanged();
+    } catch (err: any) { toast(err.message, true); }
+    setBusy('');
+  }
+  async function toggle(c: any) {
+    try {
+      if (!c.enabled && !c.sourceType) {
+        // Format never detected: clear the old result so automatic setup runs again now.
+        await api('PATCH', `admin/companies/${c.id}`, { autoSetup: '' });
+        await runSync(undefined, 'quick');
+        return;
+      }
+      await api('PATCH', `admin/companies/${c.id}`, { enabled: !c.enabled, ...(c.enabled ? { autoSetup: 'OFF' } : {}) });
+      load();
+    } catch (err: any) { toast(err.message, true); }
+  }
+  async function openPreview(c: any) {
+    setPreview({ c });
+    try { const r = await api('GET', `admin/companies/${c.id}/preview`); setPreview({ c, p: r.preview }); }
+    catch (err: any) { setPreview({ c, error: err.message }); }
+  }
+
+  return (
+    <>
+      <div className="panel pad">
+        <h2>Add a company sheet</h2>
+        <form className="form-grid" onSubmit={addCompany}>
+          <label className="field">Company name<input type="text" required value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} /></label>
+          <label className="field">Role<input type="text" value={add.role} onChange={(e) => setAdd({ ...add, role: e.target.value })} /></label>
+          <label className="field">Job ID<input type="text" value={add.jobId} onChange={(e) => setAdd({ ...add, jobId: e.target.value })} /></label>
+          <label className="field">Handled by<input type="text" value={add.handlingPsm} onChange={(e) => setAdd({ ...add, handlingPsm: e.target.value })} /></label>
+          <label className="field" style={{ gridColumn: '1 / -1' }}>Google Sheet link (Internal / company sheet)<input type="text" required placeholder="https://docs.google.com/spreadsheets/d/…" value={add.link} onChange={(e) => setAdd({ ...add, link: e.target.value })} /></label>
+          <div><button className="btn">Add &amp; check now</button></div>
+        </form>
+        <p className="small muted" style={{ marginBottom: 0 }}>The tab and format are detected automatically and monitoring is switched on. Companies added to the Main Spreadsheet are picked up the same way within a minute.</p>
+      </div>
+      <div className="toolbar" style={{ marginTop: 18 }}>
+        <h2 style={{ margin: 0 }}>Companies &amp; sync health</h2>
+        <span className="spacer" />
+        <button className="btn ghost" disabled={!!busy} onClick={() => runSync(undefined, 'quick')}>{busy === 'quick' ? 'Checking…' : 'Check changed sheets now'}</button>
+        <button className="btn ghost" disabled={!!busy} onClick={() => runSync(undefined, 'full')}>{busy === 'full' ? 'Reading all…' : 'Full check (read all)'}</button>
+      </div>
+      {!rows ? <Empty>Loading…</Empty> : !rows.length ? <Empty>No companies yet.</Empty> : (
+        <div className="panel table-wrap"><table>
+          <thead><tr><th>Company</th><th>Monitoring</th><th>Format</th><th>Last check</th><th>Last result</th><th>Pool / ignored</th><th>Problems</th><th></th></tr></thead>
+          <tbody>{rows.map((c) => {
+            const status = (c.lastSyncStatus || '').split(' ')[0];
+            return (
+              <tr key={c.id} className={c.enabled ? '' : 'off'}>
+                <td style={{ minWidth: 220 }}><b>{c.name || '(no name)'}</b><div className="small muted">{c.role || '—'}</div>
+                  <div className="small muted" title={c.jobId}>{c.id}{c.jobId ? ` · Job ${c.jobId.length > 14 ? c.jobId.slice(0, 8) + '…' : c.jobId}` : ''}{c.link && <> · <a href={c.link} target="_blank" rel="noreferrer">open sheet</a></>}</div></td>
+                <td><button className="link" onClick={() => toggle(c)}>{c.enabled ? <Pill label="On" kind="on" /> : <Pill label="Off" />}</button></td>
+                <td className="small">{c.sourceType || '—'}{c.sheetName ? <div className="muted">tab: {c.sheetName}</div> : null}</td>
+                <td className="small">{c.lastCheckedAt ? fmtDateTime(c.lastCheckedAt) : 'never'}</td>
+                <td>{status ? <Pill label={status} /> : '—'}</td>
+                <td className="num small">{c.lastRun ? `${c.lastRun.records} / ${c.lastRun.ignored}` : '—'}</td>
+                <td className="small" style={{ maxWidth: 340, overflowWrap: 'anywhere' }}>
+                  {c.lastRun?.errors && /FAILED/.test(status) && <div style={{ color: 'var(--bad)' }}>{c.lastRun.errors}</div>}
+                  {/^FAILED/.test(c.autoSetup) && <div style={{ color: 'var(--bad)' }}>Auto-setup: {c.autoSetup.replace(/^FAILED:\s*/, '')}</div>}
+                  {c.lastRun?.warnings && <div className="muted" style={{ whiteSpace: 'pre-line' }}>{c.lastRun.warnings}</div>}
+                </td>
+                <td><div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', minWidth: 120 }}>
+                  <button className="btn ghost sm" disabled={!!busy} onClick={() => runSync(c.id, 'full')}>{busy === c.id ? '…' : 'Run'}</button>{' '}
+                  <button className="btn ghost sm" onClick={() => openPreview(c)}>Preview</button>{' '}
+                  <button className="btn ghost sm" onClick={() => setEdit({ ...c })}>Edit</button>
+                </div></td>
+              </tr>);
+          })}</tbody>
+        </table></div>
+      )}
+      {edit && (
+        <Modal onClose={() => setEdit(null)}>
+          <h2>{edit.name} — columns &amp; settings</h2>
+          <p className="small muted">Leave a column blank to detect it automatically from the header names. Header text must match the sheet (case and spaces are ignored).</p>
+          <form className="form-grid" onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              const body: any = {}; FIELDS.forEach(([k]) => { body[k] = edit[k] ?? ''; });
+              await api('PATCH', `admin/companies/${edit.id}`, body); toast('Saved — it will be re-read on the next check'); setEdit(null); load();
+            } catch (err: any) { toast(err.message, true); }
+          }}>
+            {FIELDS.map(([k, label, kind]) => (
+              <label key={k} className="field" style={k === 'stageColumns' || k === 'notes' || k === 'link' ? { gridColumn: '1 / -1' } : undefined}>{label}
+                {kind === 'select'
+                  ? <select value={edit[k] ?? ''} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })}><option value="">Auto-detect</option><option value="MULTI_STAGE">One column per round (MULTI_STAGE)</option><option value="OVERALL_STAGE">One Stage column (OVERALL_STAGE)</option></select>
+                  : <input type="text" value={edit[k] ?? ''} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />}
+              </label>
+            ))}
+            <div><button className="btn">Save</button> <button type="button" className="btn ghost" onClick={() => setEdit(null)}>Cancel</button></div>
+          </form>
+        </Modal>
+      )}
+      {preview && (
+        <Modal onClose={() => setPreview(null)}>
+          <h2>Mapping preview — {preview.c.name}</h2>
+          <p className="small muted">Reads the sheet and shows how it is understood. Nothing is saved.</p>
+          {!preview.p && !preview.error && <Empty>Reading the sheet…</Empty>}
+          {preview.error && <div className="issues">{preview.error}</div>}
+          {preview.p && (
+            <>
+              <div className="kv">
+                <span className="muted">Header row</span><span>{preview.p.headerRow}</span>
+                <span className="muted">Format</span><span>{preview.p.mode}</span>
+                <span className="muted">Name</span><span>{preview.p.name}</span>
+                <span className="muted">Mobile</span><span>{preview.p.mobile}</span>
+                <span className="muted">Email</span><span>{preview.p.email}</span>
+                {preview.p.stages.map((s: any) => [<span key={s.stage + 'k'} className="muted">Stage “{s.stage}”</span>, <span key={s.stage + 'v'}>{s.column}</span>])}
+                <span className="muted">Candidates in sheet</span><span>{preview.p.candidates} ({preview.p.inPool} in the assigned pool — only these are tracked)</span>
+              </div>
+              {preview.p.sample.length > 0 && <><h2>Pool candidates found (first 5)</h2>
+                <table><tbody>{preview.p.sample.map((s: any, i: number) => <tr key={i}><td><b>{s.name}</b></td><td className="small">{Object.entries(s.stages).map(([k, v]) => `${k}: ${v || '—'}`).join(' · ')}</td></tr>)}</tbody></table></>}
+              {preview.p.warnings.length > 0 && <><h2>Warnings</h2><ul className="small">{preview.p.warnings.map((w: string, i: number) => <li key={i}>{w}</li>)}</ul></>}
+            </>
+          )}
+        </Modal>
+      )}
+    </>
+  );
+}
+
+// ====================================================================== Google account for sheet updates
+function loadGsi(): Promise<any> {
+  const w = window as any;
+  if (w.google?.accounts?.oauth2) return Promise.resolve(w.google);
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
+    s.onload = () => resolve(w.google); s.onerror = () => reject(new Error('Could not load Google sign-in.'));
+    document.head.appendChild(s);
+  });
+}
+
+function GoogleAccountPanel({ info, onChange }: { info: any; onChange: (s: any) => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const ga = info.googleAccount ?? {};
+  async function connect() {
+    setBusy(true);
+    try {
+      const cfg = await api('GET', 'auth/config');
+      const google = await loadGsi();
+      const code: string = await new Promise((resolve, reject) => {
+        google.accounts.oauth2.initCodeClient({
+          client_id: cfg.googleClientId, ux_mode: 'popup', select_account: true,
+          scope: 'openid email https://www.googleapis.com/auth/spreadsheets',
+          callback: (r: any) => (r.code ? resolve(r.code) : reject(new Error(r.error_description || r.error || 'Cancelled'))),
+          error_callback: (e: any) => reject(new Error(e?.message || e?.type || 'Cancelled')),
+        }).requestCode();
+      });
+      const r = await api('POST', 'admin/google-account', { code });
+      toast(`Connected ${r.email} — PSM updates are now written to the task sheet`);
+      onChange(await api('GET', 'admin/settings'));
+    } catch (e: any) { toast(e.message, true); }
+    setBusy(false);
+  }
+  async function disconnect() {
+    if (!confirm(`Disconnect ${ga.email}? PSM updates will be saved and wait until an account is connected again.`)) return;
+    try { await api('DELETE', 'admin/google-account'); toast('Disconnected'); onChange(await api('GET', 'admin/settings')); } catch (e: any) { toast(e.message, true); }
+  }
+  return (
+    <div className="panel pad" style={{ marginTop: 16 }}>
+      <h2>Google account for sheet updates</h2>
+      <p className="small">When a PSM clicks <b>Update the sheet</b>, the portal writes Input, Output, Shortlisting Logic and Delivered date &amp; time into the PSM task sheet <b>as this account</b>. Use a company account that can edit the task sheet. Only those 4 cells are ever written; your password is never seen or stored.</p>
+      {ga.connected ? (
+        <div className="toolbar">
+          <Pill label="Connected" kind="Active" /> <span><b>{ga.email}</b> <span className="small muted">· since {fmtDateTime(ga.connectedAt)} by {ga.connectedBy}</span></span>
+          <span className="spacer" />
+          <button className="btn ghost" disabled={busy} onClick={connect}>Switch account</button>
+          <button className="btn danger" onClick={disconnect}>Disconnect</button>
+        </div>
+      ) : ga.available ? (
+        <div className="toolbar">
+          <button className="btn" disabled={busy} onClick={connect}>{busy ? 'Waiting for Google…' : 'Connect Google account'}</button>
+          <span className="small muted">Google may show “Google hasn’t verified this app” — choose <b>Advanced → Go to PSM-Dashboard</b>, then allow <b>See, edit… your Google Sheets</b>.</span>
+        </div>
+      ) : (
+        <p className="small" style={{ color: 'var(--warn-ink)' }}>Not available: the server needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.</p>
+      )}
+    </div>
+  );
+}
+
+// ====================================================================== Assigned-candidates sheet: pick the tab
+/** Paste link → "Load tabs" → pick a tab from the dropdown → preview of what an import would do (nothing is saved). */
+function AssignmentTabPicker({ sheet, tab, onSheet, onTab }: { sheet: string; tab: string; onSheet: (v: string) => void; onTab: (v: string) => void }) {
+  const toast = useToast();
+  const [tabs, setTabs] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<any>(null);
+  async function loadTabs() {
+    setBusy(true); setPreview(null);
+    try { const r = await api('GET', 'admin/sheet-tabs?link=' + encodeURIComponent(sheet)); setTabs(r.tabs); if (tab && !r.tabs.includes(tab)) onTab(''); }
+    catch (e: any) { toast(e.message, true); setTabs(null); }
+    setBusy(false);
+  }
+  async function pick(t: string) {
+    onTab(t); setPreview(null);
+    if (!t) return;
+    setBusy(true);
+    try { setPreview({ tab: t, ...(await api('GET', `admin/import/assignments/preview?link=${encodeURIComponent(sheet)}&tab=${encodeURIComponent(t)}`)) }); }
+    catch (e: any) { toast(e.message, true); }
+    setBusy(false);
+  }
+  return (
+    <div style={{ gridColumn: '1 / -1', display: 'grid', gap: 10 }}>
+      <div className="form-grid">
+        <label className="field" style={{ gridColumn: 'span 2' }}>Assigned-candidates (PSM-wise) sheet link
+          <input type="text" value={sheet} onChange={(e) => { onSheet(e.target.value); setTabs(null); setPreview(null); }} placeholder="https://docs.google.com/spreadsheets/d/…" /></label>
+        <div><button type="button" className="btn ghost" disabled={!sheet || busy} onClick={loadTabs}>{busy && !tabs ? 'Loading…' : 'Load tabs'}</button></div>
+      </div>
+      {tabs ? (
+        <label className="field" style={{ maxWidth: 420 }}>Which tab has the assigned candidates?
+          <select value={tab} onChange={(e) => pick(e.target.value)}>
+            <option value="">— choose a tab ({tabs.length}) —</option>
+            {tabs.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select></label>
+      ) : tab ? <div className="small muted">Saved tab: <b>{tab}</b> — click “Load tabs” to change it.</div> : null}
+      {busy && tabs && <div className="small muted">Checking the tab…</div>}
+      {preview && (preview.ok ? (
+        <div className="write-status WRITTEN" style={{ display: 'block' }}>
+          <b>“{preview.tab}” can be imported.</b> {preview.rows} rows · would add <b>{preview.toAdd}</b> new candidate(s) · {preview.alreadyPresent} already in the portal · {preview.noMentor} without a PSM
+          {Object.keys(preview.perMentor).length > 0 && <div>Per PSM: {Object.entries(preview.perMentor).map(([k, v]) => `${k} ${v}`).join(', ')}</div>}
+          {preview.unknownMentors.length > 0 && <div style={{ color: 'var(--bad-ink)' }}>Not users yet: {preview.unknownMentors.join(', ')} — add them in Users &amp; access with exactly that name.</div>}
+          {(preview.invalid > 0 || preview.conflicts > 0) && <div>{preview.invalid} row(s) with a missing/invalid mobile, {preview.conflicts} with conflicting PSMs — skipped.</div>}
+          <div className="small">Nothing is imported yet: click <b>Save</b>, then <b>Import now</b> below.</div>
+        </div>
+      ) : (
+        <div className="write-status FAILED" style={{ display: 'block' }}>
+          <b>“{preview.tab}” can’t be imported:</b> {preview.error}
+          {preview.header?.length > 0 && <div className="small">Its columns: {preview.header.join(' · ')}</div>}
+          <div className="small">It needs a mobile column (Mobile / Number / Phone…) and a PSM column (Mentor / PSM / Assigned Mentor…) in the same tab.</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ====================================================================== Settings & imports
+export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
+  const toast = useToast();
+  const [s, setS] = useState<any>(null);
+  const [form, setForm] = useState({ mainSpreadsheet: '', mainSheetName: '', assignmentSheet: '', assignmentTab: '', taskSheet: '', taskTab: '' });
+  const [onlyMentor, setOnlyMentor] = useState('');
+  const [result, setResult] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api('GET', 'admin/settings').then((r) => {
+      setS(r);
+      setForm({ mainSpreadsheet: r.main_spreadsheet_id, mainSheetName: r.main_sheet_name, assignmentSheet: r.assignment_sheet_id, assignmentTab: r.assignment_sheet_tab,
+        taskSheet: r.task_sheet_id, taskTab: r.task_sheet_tab });
+    }).catch((e) => toast(e.message, true));
+  }, [toast]);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    try { setS(await api('PUT', 'admin/settings', form)); toast('Settings saved'); } catch (err: any) { toast(err.message, true); }
+  }
+  async function importAssignments() {
+    setBusy(true); setResult(null);
+    try { setResult(await api('POST', 'admin/import/assignments', { onlyMentor })); onChanged(); } catch (err: any) { toast(err.message, true); }
+    setBusy(false);
+  }
+  async function importMain() {
+    try { const r = await api('POST', 'admin/import/main'); toast(r.message); } catch (err: any) { toast(err.message, true); }
+  }
+  if (!s) return <Empty>Loading…</Empty>;
+  return (
+    <>
+      <div className="panel pad">
+        <h2>Google access</h2>
+        <p>Share every company sheet, the Main Spreadsheet and the assignment sheet with <span className="code">{s.serviceAccountEmail || '(service account not configured)'}</span> as <b>Viewer</b>. The portal only ever reads them.</p>
+        <p>The <b>PSM task sheet</b> needs <b>Editor</b> access for the same account: the portal writes only Input, Output, Shortlisting Logic and Delivered date &amp; time on a task’s row, when a PSM clicks “Update the sheet”.
+          {s.canWrite ? <> Updates are written as <b>{s.writeAccount}</b>.</> : <> <b style={{ color: 'var(--warn-ink)' }}>Right now the portal cannot write</b> — connect a Google account below. PSM updates are saved and written automatically once it is connected.</>}</p>
+        <div className="kv small"><span className="muted">Last check</span><span>{s.last_poll_at ? fmtDateTime(s.last_poll_at) : 'never'}</span>
+          <span className="muted">Last full check</span><span>{s.last_full_at ? fmtDateTime(s.last_full_at) : 'never'}</span>
+          <span className="muted">Task sheet last read</span><span>{s.task_last_read ? fmtDateTime(s.task_last_read) : s.task_sheet_id ? 'not yet' : 'not connected'}</span>
+          {s.task_last_error && <><span className="muted">Task sheet problem</span><span style={{ color: 'var(--bad)' }}>{s.task_last_error}</span></>}</div>
+      </div>
+      <GoogleAccountPanel info={s} onChange={setS} />
+      <div className="panel pad" style={{ marginTop: 16 }}>
+        <h2>Sheets</h2>
+        <form className="form-grid" onSubmit={save}>
+          <label className="field" style={{ gridColumn: 'span 2' }}>Main Spreadsheet (company master) link<input type="text" value={form.mainSpreadsheet} onChange={(e) => setForm({ ...form, mainSpreadsheet: e.target.value })} /></label>
+          <label className="field">Its tab name<input type="text" value={form.mainSheetName} onChange={(e) => setForm({ ...form, mainSheetName: e.target.value })} /></label>
+          <AssignmentTabPicker sheet={form.assignmentSheet} tab={form.assignmentTab}
+            onSheet={(v) => setForm((f) => ({ ...f, assignmentSheet: v }))} onTab={(v) => setForm((f) => ({ ...f, assignmentTab: v }))} />
+          <label className="field" style={{ gridColumn: 'span 2' }}>PSM task sheet (“Edge Team PC || PSM Task Coordination”) link<input type="text" value={form.taskSheet} placeholder="https://docs.google.com/spreadsheets/d/…" onChange={(e) => setForm({ ...form, taskSheet: e.target.value })} /></label>
+          <label className="field">Its tab (blank = first)<input type="text" value={form.taskTab} onChange={(e) => setForm({ ...form, taskTab: e.target.value })} /></label>
+          <div><button className="btn">Save</button></div>
+        </form>
+      </div>
+      <div className="panel pad" style={{ marginTop: 16 }}>
+        <h2>Import pools from the assignment sheet</h2>
+        <p className="small muted">Adds candidates whose mobile is not in the portal yet, owned by their mentor (mentor names must match users&apos; names). Existing candidates and portal edits are never overwritten. Safe to run again.</p>
+        <div className="toolbar">
+          <input type="text" placeholder="Only this mentor (optional, e.g. Rakesh)" value={onlyMentor} onChange={(e) => setOnlyMentor(e.target.value)} />
+          <button className="btn" disabled={busy} onClick={importAssignments}>{busy ? 'Importing…' : 'Import now'}</button>
+          <button className="btn ghost" onClick={importMain}>Import companies from Main Spreadsheet now</button>
+        </div>
+        {result && (
+          <div className="kv small">
+            <span className="muted">Added</span><span>{result.added} ({result.unassigned} without a PSM yet)</span>
+            <span className="muted">PSM filled in</span><span>{result.filled}</span>
+            <span className="muted">Already in the portal</span><span>{result.alreadyPresent}</span>
+            <span className="muted">No mentor in the sheet</span><span>{result.noMentor}</span>
+            <span className="muted">Per mentor</span><span>{Object.entries(result.perMentor).map(([k, v]) => `${k} ${v}`).join(', ') || '—'}</span>
+            {result.unknownMentors.length > 0 && <><span className="muted">Mentors not yet users</span><span style={{ color: 'var(--bad)' }}>{result.unknownMentors.join(', ')} — add them in Users, then import again</span></>}
+            {result.conflicts.length > 0 && <><span className="muted">Conflicts (not changed)</span><span><ul className="issues">{result.conflicts.map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></span></>}
+            {result.invalid.length > 0 && <><span className="muted">Skipped rows</span><span><ul className="issues">{result.invalid.map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></span></>}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+// ====================================================================== Audit
+export function AuditLog() {
+  const toast = useToast();
+  const [rows, setRows] = useState<any[] | null>(null);
+  useEffect(() => { api('GET', 'admin/audit').then((r) => setRows(r.audit)).catch((e) => toast(e.message, true)); }, [toast]);
+  const diff = (b: any, a: any) => !b ? 'created' : Object.keys(a ?? {}).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k])).map((k) => `${k}: ${b[k] ?? '—'} → ${a[k] ?? '—'}`).join('; ') || '—';
+  if (!rows) return <Empty>Loading…</Empty>;
+  if (!rows.length) return <Empty>No pool changes yet.</Empty>;
+  return (
+    <div className="panel table-wrap"><table>
+      <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Candidate</th><th>Change</th></tr></thead>
+      <tbody>{rows.map((r, i) => <tr key={i}><td className="small">{fmtDateTime(r.at)}</td><td className="small">{r.by}</td><td>{r.action}</td><td>{r.candidate} <span className="small muted">{r.code}</span></td><td className="small">{diff(r.before, r.after)}</td></tr>)}</tbody>
+    </table></div>
+  );
+}

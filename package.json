@@ -1,0 +1,34 @@
+{
+  "name": "psm-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PSM candidate ownership & placement tracking — live portal (Next.js + Postgres + Google Sheets).",
+  "scripts": {
+    "dev": "next dev -p 3100",
+    "build": "next build",
+    "start": "next start -p ${PORT:-3100}",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts",
+    "db:migrate": "tsx scripts/db-migrate.ts",
+    "demo": "next dev -p 3100"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "googleapis": "^144.0.0",
+    "next": "^14.2.18",
+    "pg": "^8.13.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.6",
+    "@types/pg": "^8.11.10",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "pg-mem": "^3.0.4",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3"
+  }
+}

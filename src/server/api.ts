@@ -1,0 +1,193 @@
+/**
+ * Every API endpoint in one router (called by src/app/api/[...path]/route.ts, and directly by the tests).
+ * Security:
+ *  - every route except health/auth needs a valid session; admin routes check the role on the server
+ *  - every non-GET request must carry the header X-PSM-Request: 1 (a browser cannot send it cross-site
+ *    without CORS approval) → CSRF protection on top of SameSite cookies
+ *  - /api/cron/sync uses a shared secret instead of a session
+ */
+import crypto from 'node:crypto';
+import type { Caller } from '@/core';
+import { formatTimestamp } from '@/core';
+import * as admin from './admin';
+import { SESSION_COOKIE, SESSION_DAYS, currentUser, demoSignIn, signInWithGoogle } from './auth';
+import { getDashboard, getHistory, getUpdates, markRead } from './dashboard';
+import { isDemo, q } from './db';
+import { env } from './env';
+import { HttpError, badRequest, forbidden, notFound } from './errors';
+import * as pool from './pool';
+import { S, getSetting, setSetting } from './settings';
+import { previewMapping, runSync } from './sync';
+import * as tasks from './tasks';
+
+export interface ApiRequest {
+  method: string;
+  path: string[];
+  query: URLSearchParams;
+  body: any;
+  cookie?: string;
+  header: (name: string) => string | null;
+}
+export interface ApiResponse { status: number; body: unknown; setCookie?: string }
+
+const ok = (body: unknown, setCookie?: string): ApiResponse => ({ status: 200, body, setCookie });
+
+function cookie(value: string, maxAge: number) {
+  return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${env.isProduction ? '; Secure' : ''}`;
+}
+
+function safeEqual(a: string, b: string) {
+  const x = Buffer.from(a), y = Buffer.from(b);
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+const CHECK_GAP_MS = 30_000;
+
+export async function handleApi(req: ApiRequest): Promise<ApiResponse> {
+  try {
+    return await route(req);
+  } catch (e: any) {
+    if (e instanceof HttpError) return { status: e.status, body: { error: e.message } };
+    if (/^Access denied/.test(e?.message ?? '')) return { status: 403, body: { error: e.message } };
+    console.error('[api]', req.method, req.path.join('/'), e);
+    return { status: 500, body: { error: 'Something went wrong on the server. Please try again.' } };
+  }
+}
+
+async function route(req: ApiRequest): Promise<ApiResponse> {
+  const [a, b, c, d] = req.path;
+  const m = req.method.toUpperCase();
+  const body = req.body ?? {};
+
+  if (m !== 'GET' && !(a === 'cron') && req.header('x-psm-request') !== '1') throw forbidden('Missing request header.');
+
+  // ---------------------------------------------------------------- public
+  if (a === 'health' && m === 'GET') {
+    let db = 'ok';
+    try { await q('select 1 as x'); } catch { db = 'unavailable'; }
+    return ok({ status: 'ok', db, demo: isDemo(), time: formatTimestamp() });
+  }
+  if (a === 'auth') {
+    if (b === 'config' && m === 'GET') {
+      const demo = isDemo() && env.demoAllowed;
+      const demoUsers = demo ? (await q(`select email, name, role from psm_tracker.users where active = true order by role, name`)).rows : [];
+      const problem = !env.databaseUrl && !demo ? 'The server is not configured: DATABASE_URL is missing.' : '';
+      return ok({ googleClientId: env.googleClientId, demo, demoSheets: demo ? (await import('./demo')).demoSheets() : '', demoUsers, problem });
+    }
+    if (b === 'google' && m === 'POST') {
+      const { caller, token } = await signInWithGoogle(body.credential);
+      return ok({ user: caller }, cookie(token, SESSION_DAYS * 86400));
+    }
+    if (b === 'demo' && m === 'POST') {
+      const { caller, token } = await demoSignIn(body.email);
+      return ok({ user: caller }, cookie(token, SESSION_DAYS * 86400));
+    }
+    if (b === 'logout' && m === 'POST') return ok({ ok: true }, cookie('', 0));
+    throw notFound();
+  }
+  if (a === 'cron' && b === 'sync' && m === 'POST') {
+    const auth = req.header('authorization') ?? '';
+    if (!env.cronSecret || !safeEqual(auth, `Bearer ${env.cronSecret}`)) return { status: 401, body: { error: 'Unauthorized' } };
+    const r = await runSync({ mode: body.mode === 'full' ? 'full' : 'quick' });
+    return ok({ status: r.status, read: r.companies.length, unchanged: r.unchanged });
+  }
+
+  // ---------------------------------------------------------------- signed in
+  const me: Caller | null = await currentUser(req.cookie);
+  if (!me) return { status: 401, body: { error: 'Please sign in.' } };
+
+  if (a === 'me' && m === 'GET') {
+    const demo = isDemo() && env.demoAllowed;
+    return ok({ user: me, demo, demoSheets: demo ? (await import('./demo')).demoSheets() : '' });
+  }
+  if (a === 'dashboard' && m === 'GET') return ok(await getDashboard(me, req.query.get('viewAs')));
+  if (a === 'updates' && m === 'GET') return ok(await getUpdates(me, req.query.get('since') ?? '', req.query.get('viewAs')));
+  if (a === 'history' && m === 'GET') return ok(await getHistory(me, req.query.get('mobile') ?? ''));
+  if (a === 'notifications' && b === 'read' && m === 'POST') {
+    return ok({ marked: await markRead(me, body.ids === 'ALL' ? 'ALL' : body.ids) });
+  }
+
+  if (a === 'tasks') {
+    if (!b && m === 'GET') return ok(await tasks.listTasks(me, req.query.get('viewAs')));
+    const key = decodeURIComponent(b ?? '');
+    if (!key || key.length > 200) throw badRequest('Invalid task.');
+    if (!c && m === 'GET') return ok(await tasks.getTask(me, key));
+    if (c === 'submit' && m === 'POST') return ok(await tasks.submitTask(me, key, body));
+    if (c === 'retry' && m === 'POST') return ok(await tasks.retryWrite(me, key));
+    throw notFound();
+  }
+
+  if (a === 'pool') {
+    if (!b && m === 'GET') return ok({ candidates: await pool.listPool(me, req.query.get('scope') ?? 'mine') });
+    if (!b && m === 'POST') return ok({ candidate: await pool.addCandidate(me, body) });
+    const id = Number(b);
+    if (!Number.isInteger(id) || id <= 0) throw badRequest('Invalid candidate.');
+    if (c === 'audit' && m === 'GET') return ok({ audit: await pool.candidateAudit(me, id) });
+    if (!c && m === 'PATCH') {
+      if (body.action === 'remove') return ok({ candidate: await pool.removeCandidate(me, id) });
+      if (body.action === 'transfer') return ok({ candidate: await pool.transferCandidate(me, id, String(body.psmEmail ?? '')) });
+      return ok({ candidate: await pool.updateCandidate(me, id, body) });
+    }
+    throw notFound();
+  }
+
+  if (a === 'sync' && b === 'check' && m === 'POST') {
+    // Any signed-in user may ask for a check now; at most one every 30 s across all users.
+    const last = await getSetting(S.LAST_CHECK_REQUEST);
+    if (last && Date.now() - Number(last) < CHECK_GAP_MS) return ok({ status: 'RECENT', lastSyncAt: await getSetting(S.LAST_POLL_AT) });
+    await setSetting(S.LAST_CHECK_REQUEST, String(Date.now()));
+    const r = await runSync({ mode: 'quick' });
+    return ok({
+      status: r.status, read: r.companies.length, changes: r.companies.reduce((s, x) => s + x.changes, 0),
+      onboarded: r.onboarded, lastSyncAt: await getSetting(S.LAST_POLL_AT),
+    });
+  }
+
+  if (a === 'demo' && b === 'simulate' && m === 'POST') {
+    if (!isDemo() || !env.demoAllowed) throw notFound();
+    const { simulateNextEdit } = await import('./demo');
+    return ok(simulateNextEdit());
+  }
+
+  // ---------------------------------------------------------------- admin
+  if (a === 'admin') {
+    admin.requireAdmin(me);
+    if (b === 'users') {
+      if (!c && m === 'GET') return ok({ users: await admin.listUsers(me) });
+      if (!c && m === 'POST') return ok({ user: await admin.addUser(me, body) });
+      if (c && m === 'PATCH') return ok({ user: await admin.updateUser(me, decodeURIComponent(c), body) });
+    }
+    if (b === 'companies') {
+      if (!c && m === 'GET') return ok({ companies: await admin.listCompanies(me) });
+      if (!c && m === 'POST') return ok(await admin.addCompany(me, body));
+      if (c && d === 'preview' && m === 'GET') return ok({ preview: await previewMapping(c) });
+      if (c && !d && m === 'PATCH') return ok(await admin.updateCompany(me, c, body));
+    }
+    if (b === 'sync' && m === 'POST') {
+      const r = await runSync({ mode: body.mode === 'full' ? 'full' : 'quick', companyId: body.companyId || undefined });
+      return ok(r);
+    }
+    if (b === 'settings') {
+      if (m === 'GET') return ok(await admin.getAdminSettings(me));
+      if (m === 'PUT') return ok(await admin.saveAdminSettings(me, body));
+    }
+    if (b === 'sheet-tabs' && m === 'GET') return ok(await admin.listSheetTabs(me, req.query.get('link') ?? ''));
+    if (b === 'import' && c === 'assignments' && d === 'preview' && m === 'GET') {
+      return ok(await admin.previewAssignmentTab(me, req.query.get('link') ?? '', req.query.get('tab') ?? ''));
+    }
+    if (b === 'import' && c === 'assignments' && m === 'POST') return ok(await admin.runAssignmentImport(me, String(body.onlyMentor ?? '')));
+    if (b === 'import' && c === 'main' && m === 'POST') return ok(await admin.runMainImport(me));
+    if (b === 'audit' && m === 'GET') return ok({ audit: await admin.poolAudit(me) });
+    if (b === 'google-account') {
+      const ga = await import('./google-account');
+      if (m === 'GET') return ok(await ga.writerAccount());
+      if (m === 'POST') {
+        const r = await ga.connectWriter(String(body.code ?? ''), me.email);
+        await (await import('./tasks')).syncTasks(undefined, true).catch(() => null); // write anything that was waiting
+        return ok(r);
+      }
+      if (m === 'DELETE') return ok(await ga.disconnectWriter());
+    }
+  }
+  throw notFound();
+}

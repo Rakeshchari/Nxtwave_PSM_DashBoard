@@ -1,0 +1,364 @@
+'use client';
+import { createContext, useContext, useMemo, useState } from 'react';
+import { ago, fmtDate, fmtDateTime, parseIst } from '@/lib/client';
+import { DailyBars, Funnel, Ring, StackBar, type Part } from './charts';
+import { Icon } from './icons';
+import { Avatar, Empty, Person, Pill, Transition, colorFor, initials, outcomeOf } from './ui';
+
+/** Opens a shortlisting task (Phase 2); provided by the App shell so every feed can link to a task. */
+export const TaskOpener = createContext<(key: string) => void>(() => {});
+
+export type Filters = { q: string; company: string; overall: string; group: string };
+export const NO_FILTERS: Filters = { q: '', company: '', overall: '', group: '' };
+const GROUPS: Record<string, string[]> = {
+  'Screening & Assessment': ['Screening', 'Assessment'],
+  'Technical & Managerial': ['Technical', 'Managerial'],
+  'HR & Final': ['HR', 'Final'],
+  Other: ['Other'],
+};
+const NOT_YET = 'Not in a company yet';
+const OVERALL = ['In Progress', 'On Hold', 'Selected', 'Rejected', 'Not Started', 'Not Shortlisted', NOT_YET];
+const OVERALL_CLS: Record<string, string> = { 'In Progress': 'c-info', 'On Hold': 'c-warn', Selected: 'c-good', Rejected: 'c-bad', 'Not Started': 'c-neutral', 'Not Shortlisted': 'c-bad', [NOT_YET]: 'c-neutral' };
+/** A pool candidate who is in no company sheet yet has no application: show that, not an outcome. */
+const overallOf = (r: any) => (r.company ? r.overall : NOT_YET);
+const PILL_KIND: Record<string, string> = { [NOT_YET]: 'x', 'Not Started': 'x' };
+
+interface Common { data: any; openHistory: (mobile: string) => void; allScope: boolean }
+type Go = (tab: string, f?: Partial<Filters>) => void;
+
+function greeting() {
+  const h = Number(new Date().toLocaleString('en-US', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }));
+  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+}
+
+export function overallParts(rows: any[]): Part[] {
+  const n: Record<string, number> = {};
+  rows.filter((r) => r.company).forEach((r) => { n[r.overall] = (n[r.overall] ?? 0) + 1; });
+  return OVERALL.filter((k) => k !== NOT_YET && (n[k] || ['In Progress', 'On Hold', 'Selected', 'Rejected'].includes(k))).map((k) => ({ label: k, value: n[k] ?? 0, cls: OVERALL_CLS[k] }));
+}
+
+// ====================================================================== Overview
+export function Overview({ data, openHistory, allScope, go, markRead, me }: Common & { go: Go; markRead: (ids: string[] | 'ALL') => void; me: { name: string } }) {
+  const o = data.overview;
+  const rows: any[] = data.candidates;
+  const apps = rows.filter((r) => r.company);
+  const people = new Set(apps.map((r) => r.mobile)).size;
+  const kpis: [string, number, string, string, () => void, string?][] = [
+    [allScope ? 'Candidates in pools' : 'Assigned to you', o.totalAssigned, 'users', 'tone-info', () => go('pool'), `${people} found in company sheets`],
+    ['Shortlisted', o.shortlisted, 'spark', 'tone-info', () => go('candidates')],
+    ['In screening', o.inScreening, 'layers', 'tone-neutral', () => go('candidates', { group: 'Screening & Assessment' })],
+    ['In technical rounds', o.inTechnical, 'target', 'tone-neutral', () => go('candidates', { group: 'Technical & Managerial' })],
+    ['In HR / final', o.inHrFinal, 'user', 'tone-neutral', () => go('candidates', { group: 'HR & Final' })],
+    ['Selected', o.selected, 'trophy', 'tone-good', () => go('candidates', { overall: 'Selected' })],
+    ['Rejected', o.rejected, 'x', 'tone-bad', () => go('candidates', { overall: 'Rejected' })],
+    ['Need preparation', o.preparation, 'book', 'tone-warn', () => go('preparation')],
+  ];
+  const decided = o.selected + o.rejected;
+  const companies: any[] = data.companies;
+  const firstName = String(me.name || '').split(' ')[0];
+
+  return (
+    <>
+      <div className="hero">
+        <Avatar name={me.name} lg />
+        <div>
+          <h2>{greeting()}, {firstName}</h2>
+          <p>{allScope ? 'Team view' : 'Your pool'} · {people} candidate{people === 1 ? '' : 's'} in {apps.length} application{apps.length === 1 ? '' : 's'} across {companies.length} compan{companies.length === 1 ? 'y' : 'ies'}</p>
+        </div>
+        <div className="spacer" />
+        {data.unreadCount > 0 && (
+          <button className="btn" onClick={() => go('notifications')}><Icon name="bell" size={16} /> {data.unreadCount} new update{data.unreadCount > 1 ? 's' : ''}</button>
+        )}
+      </div>
+
+      <div className="grid kpis">
+        {kpis.map(([label, n, icon, tone, fn, hint]) => (
+          <button key={label} className={'card kpi ' + tone} onClick={fn}>
+            <div className="ico"><Icon name={icon} size={18} /></div>
+            <div className="num">{n}</div>
+            <div className="lbl">{label}</div>
+            {hint && <div className="hint">{hint}</div>}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid two mt">
+        <section className="panel">
+          <div className="panel-head"><h3>Pipeline</h3><span className="muted">where tracked candidates are now · click a row to open</span></div>
+          <div className="panel-body">
+            <Funnel rows={[
+              { label: 'Shortlisted', value: o.shortlisted, onClick: () => go('candidates'), hint: 'shortlisted by companies' },
+              { label: 'Screening', value: o.inScreening, onClick: () => go('candidates', { group: 'Screening & Assessment' }), hint: 'in screening / assessment' },
+              { label: 'Technical', value: o.inTechnical, onClick: () => go('candidates', { group: 'Technical & Managerial' }), hint: 'in technical / managerial rounds' },
+              { label: 'HR / Final', value: o.inHrFinal, onClick: () => go('candidates', { group: 'HR & Final' }), hint: 'in HR / final rounds' },
+              { label: 'Selected', value: o.selected, onClick: () => go('candidates', { overall: 'Selected' }), hint: 'selected' },
+            ]} />
+          </div>
+        </section>
+        <section className="panel">
+          <div className="panel-head"><h3>Outcomes</h3><span className="muted">per application</span></div>
+          <div className="panel-body">
+            <div className="big-donut">
+              <Ring value={o.selected} total={decided} />
+              <div>
+                <div className="ring-label">{o.selected}<span className="muted" style={{ fontSize: 16, fontWeight: 600 }}> / {decided}</span></div>
+                <div className="muted small">selected of decided (selected + rejected)</div>
+              </div>
+            </div>
+            <div className="mt"><StackBar parts={overallParts(rows)} tall /></div>
+          </div>
+        </section>
+      </div>
+
+      <div className="grid two mt">
+        <section className="panel">
+          <div className="panel-head"><h3>Recent activity</h3><span className="spacer" />
+            <button className="link small" onClick={() => go('notifications')}>View all</button></div>
+          {data.notifications.length ? (
+            <div className="feed">{data.notifications.slice(0, 6).map((n: any) => <FeedItem key={n.id} n={n} openHistory={openHistory} allScope={allScope} markRead={markRead} />)}</div>
+          ) : <Empty icon="inbox">No updates yet. They appear here within a minute or two of an ISE updating a company sheet.</Empty>}
+        </section>
+        <div className="grid" style={{ alignContent: 'start' }}>
+          <section className="panel">
+            <div className="panel-head"><h3>Updates per day</h3><span className="muted">last 14 days</span></div>
+            <div className="panel-body"><DailyBars timestamps={data.notifications.map((n: any) => n.createdAt)} /></div>
+          </section>
+          <section className="panel">
+            <div className="panel-head"><h3>Companies</h3><span className="spacer" /><button className="link small" onClick={() => go('companies')}>View all</button></div>
+            <div className="panel-body" style={{ display: 'grid', gap: 14 }}>
+              {companies.length ? companies.slice(0, 5).map((c) => (
+                <div key={c.company + c.role + c.jobId} style={{ cursor: 'pointer' }} onClick={() => go('candidates', { company: c.company })}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, gap: 8 }}>
+                    <span><b>{c.company}</b> <span className="muted small">{c.role}</span></span><span className="small muted tnum">{c.candidates}</span>
+                  </div>
+                  <StackBar legend={false} parts={companyParts(c)} />
+                </div>
+              )) : <Empty icon="building">None of {allScope ? 'the' : 'your'} candidates are in a monitored company sheet yet.</Empty>}
+              {companies.length > 0 && <div className="legend" style={{ marginTop: 0 }}>{companyParts(companies[0]).map((p) => <span key={p.label}><i className={p.cls} />{p.label}</span>)}</div>}
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <section className="panel mt">
+        <div className="panel-head"><h3>Preparation required</h3><span className="muted">cleared a round · next round coming</span><span className="spacer" />
+          <button className="link small" onClick={() => go('preparation')}>View all</button></div>
+        <PrepTable rows={data.preparation.slice(0, 5)} openHistory={openHistory} allScope={allScope} bare />
+      </section>
+    </>
+  );
+}
+
+function companyParts(c: any): Part[] {
+  const other = Math.max(0, c.candidates - c.inProgress - c.onHold - c.selected - c.rejected);
+  return [
+    { label: 'In progress', value: c.inProgress, cls: 'c-info' }, { label: 'On hold', value: c.onHold, cls: 'c-warn' },
+    { label: 'Selected', value: c.selected, cls: 'c-good' }, { label: 'Rejected', value: c.rejected, cls: 'c-bad' },
+    { label: 'Not started', value: other, cls: 'c-neutral' },
+  ];
+}
+
+// ====================================================================== Notifications
+export function FeedItem({ n, openHistory, allScope, markRead }: { n: any; openHistory: (m: string) => void; allScope: boolean; markRead: (ids: string[]) => void }) {
+  const openTask = useContext(TaskOpener);
+  if (n.type === 'TASK_ASSIGNED') {
+    return (
+      <div className={'feed-item tone-info' + (n.read ? '' : ' unread')}>
+        <div className="ico"><Icon name="target" size={17} /></div>
+        <div className="what">
+          <div className="line1">
+            <button className="link" style={{ color: 'var(--text)' }} onClick={() => n.taskKey && openTask(n.taskKey)}>{n.company}</button>
+            <span className="muted" style={{ fontWeight: 500 }}> · new shortlisting task</span>
+          </div>
+          <div className="line2">{n.role || 'Tech stack not given'}{n.next ? <> · <b style={{ fontWeight: 600, color: 'var(--text)' }}>deadline {n.next}</b></> : null}</div>
+          <div className="meta">{[allScope ? `PSM: ${n.psm}` : '', fmtDateTime(n.createdAt)].filter(Boolean).join(' · ')}</div>
+          {n.taskKey && <div className="action"><button className="link small" onClick={() => openTask(n.taskKey)}>Open task — HubSpot, internal sheet, JD, remarks</button></div>}
+        </div>
+        <div className="when">
+          <span title={fmtDateTime(n.createdAt)}>{ago(n.createdAt)}</span>
+          {!n.read && <button className="btn ghost sm" onClick={() => markRead([n.id])}>Mark read</button>}
+        </div>
+      </div>
+    );
+  }
+  const out = n.type === 'NEW_APPLICATION' ? '' : outcomeOf(n.next);
+  const [icon, tone] = n.type === 'NEW_APPLICATION' ? ['spark', 'tone-info'] : out === 'Selected' ? ['check', 'tone-good'] : out === 'Rejected' ? ['x', 'tone-bad'] : out === 'OnHold' ? ['clock', 'tone-warn'] : ['refresh', 'tone-neutral'];
+  return (
+    <div className={'feed-item ' + tone + (n.read ? '' : ' unread')}>
+      <div className="ico"><Icon name={icon} size={17} /></div>
+      <div className="what">
+        <div className="line1">
+          <button className="link" style={{ color: 'var(--text)' }} onClick={() => openHistory(n.mobile)}>{n.candidate || n.mobile}</button>
+          <span className="muted" style={{ fontWeight: 500 }}> · {n.company}</span>
+        </div>
+        <div className="line2">
+          {n.type === 'NEW_APPLICATION' ? <>Shortlisted for this company</> : <><b style={{ fontWeight: 600, color: 'var(--text)' }}>{n.stage}</b>&nbsp; <Transition prev={n.prev} next={n.next} /></>}
+        </div>
+        <div className="meta">{[n.role, allScope ? `PSM: ${n.psm}` : '', fmtDateTime(n.createdAt)].filter(Boolean).join(' · ')}</div>
+        {n.action && <div className="action"><Icon name="book" size={14} /> {n.action}</div>}
+      </div>
+      <div className="when">
+        <span title={fmtDateTime(n.createdAt)}>{ago(n.createdAt)}</span>
+        {!n.read && <button className="btn ghost sm" onClick={() => markRead([n.id])}>Mark read</button>}
+      </div>
+    </div>
+  );
+}
+
+function dayLabel(ts: string) {
+  const d = parseIst(ts);
+  if (!d) return 'Earlier';
+  const k = (x: Date) => x.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const now = new Date();
+  if (k(d) === k(now)) return 'Today';
+  if (k(d) === k(new Date(now.getTime() - 86_400_000))) return 'Yesterday';
+  return fmtDate(ts);
+}
+
+export function Notifications({ data, openHistory, allScope, markRead }: Common & { markRead: (ids: string[] | 'ALL') => void }) {
+  const [filter, setFilter] = useState<'unread' | 'all'>(data.unreadCount ? 'unread' : 'all');
+  const [kind, setKind] = useState('');
+  const [q, setQ] = useState('');
+  const term = q.trim().toLowerCase();
+  const list = (data.notifications as any[]).filter((n) => {
+    if (filter === 'unread' && n.read) return false;
+    if (kind && (n.type === 'TASK_ASSIGNED' ? 'Task' : n.type === 'NEW_APPLICATION' ? 'New' : outcomeOf(n.next) || 'Other') !== kind) return false;
+    if (term && ![n.candidate, n.mobile, n.company, n.role, n.stage, n.next, n.psm].join(' ').toLowerCase().includes(term)) return false;
+    return true;
+  });
+  const groups: [string, any[]][] = [];
+  list.forEach((n) => { const g = dayLabel(n.createdAt); const last = groups[groups.length - 1]; if (last && last[0] === g) last[1].push(n); else groups.push([g, [n]]); });
+  return (
+    <>
+      <div className="toolbar">
+        <div className="seg">
+          <button className={filter === 'unread' ? 'on' : ''} onClick={() => setFilter('unread')}>Unread {data.unreadCount ? `(${data.unreadCount})` : ''}</button>
+          <button className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>All</button>
+        </div>
+        {[['Task', 'Tasks'], ['Selected', 'Selected'], ['Rejected', 'Rejected'], ['OnHold', 'On hold'], ['New', 'Shortlisted']].map(([k, l]) => (
+          <button key={k} className={'chip' + (kind === k ? ' on' : '')} onClick={() => setKind(kind === k ? '' : k)}>{l}{kind === k && <span className="x">×</span>}</button>
+        ))}
+        <input type="search" placeholder="Search candidate, company, stage…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="btn ghost" disabled={!data.unreadCount || allScope} title={allScope ? 'Choose a PSM in "View as" first' : ''} onClick={() => markRead('ALL')}>
+          <Icon name="check" size={16} /> Mark all read</button>
+      </div>
+      <section className="panel">
+        {list.length ? groups.map(([g, items]) => (
+          <div key={g}>
+            <div className="feed-day">{g}</div>
+            <div className="feed">{items.map((n) => <FeedItem key={n.id} n={n} openHistory={openHistory} allScope={allScope} markRead={markRead} />)}</div>
+          </div>
+        )) : <Empty icon="inbox">{filter === 'unread' && !kind && !term ? 'You are all caught up.' : 'No notifications match.'}</Empty>}
+      </section>
+      <p className="small muted">One notification per real change: a status that stays the same for days is never notified twice.</p>
+    </>
+  );
+}
+
+// ====================================================================== Candidates
+export function Candidates({ data, openHistory, allScope, filters, setFilters }: Common & { filters: Filters; setFilters: (f: Filters) => void }) {
+  const rows: any[] = data.candidates;
+  const companies = useMemo(() => Array.from(new Set(rows.map((r) => r.company).filter(Boolean))).sort(), [rows]);
+  const f = filters;
+  const q = f.q.trim().toLowerCase();
+  const shown = rows.filter((r) => {
+    if (f.company && r.company !== f.company) return false;
+    if (f.overall && overallOf(r) !== f.overall) return false;
+    if (f.group && !(GROUPS[f.group] ?? []).includes(r.category)) return false;
+    if (q && ![r.name, r.mobile, r.company, r.role, r.stage, r.status, r.owner].join(' ').toLowerCase().includes(q)) return false;
+    return true;
+  }).sort((a, b) => Number(!a.company) - Number(!b.company) || String(b.lastUpdated || '').localeCompare(String(a.lastUpdated || '')));
+  const set = (p: Partial<Filters>) => setFilters({ ...f, ...p });
+  const counts: Record<string, number> = {};
+  rows.forEach((r) => { const k = overallOf(r); counts[k] = (counts[k] ?? 0) + 1; });
+  return (
+    <>
+      <div className="toolbar">
+        <div className="search" style={{ flex: '1 1 260px', display: 'block' }}>
+          <Icon name="search" size={16} />
+          <input type="search" style={{ width: '100%' }} placeholder="Search name, mobile, company, role, stage…" value={f.q} onChange={(e) => set({ q: e.target.value })} />
+        </div>
+        <select value={f.company} onChange={(e) => set({ company: e.target.value })}><option value="">All companies</option>{companies.map((c) => <option key={c}>{c}</option>)}</select>
+        <select value={f.group} onChange={(e) => set({ group: e.target.value })}><option value="">Any round</option>{Object.keys(GROUPS).map((g) => <option key={g}>{g}</option>)}</select>
+        {(f.q || f.company || f.group || f.overall) && <button className="link small" onClick={() => setFilters(NO_FILTERS)}>Clear filters</button>}
+      </div>
+      <div className="toolbar">
+        <button className={'chip' + (!f.overall ? ' on' : '')} onClick={() => set({ overall: '' })}>All <b className="tnum">{rows.length}</b></button>
+        {OVERALL.filter((s) => counts[s]).map((s) => (
+          <button key={s} className={'chip' + (f.overall === s ? ' on' : '')} onClick={() => set({ overall: f.overall === s ? '' : s })}>
+            <i className={OVERALL_CLS[s]} style={{ width: 8, height: 8, borderRadius: '50%', display: 'inline-block' }} />{s} <b className="tnum">{counts[s]}</b>
+          </button>
+        ))}
+        <span className="spacer small muted">{shown.length} of {rows.length} rows</span>
+      </div>
+      <div className="panel table-wrap">
+        <table>
+          <thead><tr><th>Candidate</th>{allScope && <th>PSM</th>}<th>Company</th><th>Current round</th><th>Overall</th><th>Last update</th></tr></thead>
+          <tbody>
+            {shown.map((r, i) => (
+              <tr key={r.appId || r.mobile + i} className="click" onClick={() => openHistory(r.mobile)}>
+                <td><Person name={r.name} sub={<>{r.mobile}{!r.present && <> · <span style={{ color: 'var(--warn-ink)' }}>no longer in sheet</span></>}</>} /></td>
+                {allScope && <td>{r.owner || <span className="muted">Unassigned</span>}</td>}
+                <td><b style={{ fontWeight: 600 }}>{r.company || '—'}</b><div className="small muted">{r.role}</div></td>
+                <td>{r.stage ? <span className="trans"><span>{r.stage}</span><Pill label={r.status} kind={r.outcome} /></span> : <span className="muted">—</span>}
+                  {r.prep?.required && <div className="small" style={{ color: 'var(--warn-ink)', marginTop: 3 }}>Prepare for {r.nextStage || 'next round'}</div>}</td>
+                <td><Pill label={overallOf(r)} kind={PILL_KIND[overallOf(r)]} /></td>
+                <td className="small">{r.lastUpdated ? <span title={fmtDateTime(r.lastUpdated)}>{ago(r.lastUpdated)}</span> : <span className="muted">—</span>}</td>
+              </tr>
+            ))}
+            {!shown.length && <tr><td colSpan={6}><Empty icon="search">No candidates match these filters.</Empty></td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+// ====================================================================== Company-wise
+export function CompanyTracking({ data, allScope, go }: Common & { go: Go }) {
+  const rows: any[] = data.companies;
+  if (!rows.length) return <section className="panel"><Empty icon="building">None of {allScope ? 'the' : 'your'} candidates appear in a monitored company sheet yet.</Empty></section>;
+  return (
+    <div className="grid three">
+      {rows.map((c) => (
+        <section key={c.company + c.role + c.jobId} className="card co-card" onClick={() => go('candidates', { company: c.company })} title="Show candidates">
+          <div className="co-head">
+            <span className="co-logo" style={{ background: colorFor(c.company) }}>{initials(c.company)}</span>
+            <div style={{ minWidth: 0 }}><b>{c.company}</b><small>{c.role || '—'}</small></div>
+            <span className="spacer" /><span className="tag">{c.candidates} candidate{c.candidates === 1 ? '' : 's'}</span>
+          </div>
+          <StackBar parts={companyParts(c)} legend={false} tall />
+          <div className="co-stats">
+            <div><b>{c.inProgress}</b>In progress</div><div><b>{c.onHold}</b>On hold</div>
+            <div><b style={{ color: 'var(--good-ink)' }}>{c.selected}</b>Selected</div><div><b style={{ color: 'var(--bad-ink)' }}>{c.rejected}</b>Rejected</div>
+          </div>
+          <div className="co-foot"><span>{c.handlingPsm ? `Handled by ${c.handlingPsm}` : 'Handled by ISE'}</span><span>Updated {ago(c.lastUpdated)}</span></div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+// ====================================================================== Preparation
+export function PrepTable({ rows, openHistory, allScope, bare }: { rows: any[]; openHistory: (m: string) => void; allScope: boolean; bare?: boolean }) {
+  if (!rows.length) return bare ? <Empty icon="check">Nobody needs preparation right now.</Empty> : <section className="panel"><Empty icon="check">Nobody needs preparation right now.</Empty></section>;
+  const table = (
+    <div className="table-wrap">
+      <table>
+        <thead><tr><th>Candidate</th>{allScope && <th>PSM</th>}<th>Company</th><th>Cleared</th><th>Next round</th><th>Action</th><th>Updated</th></tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.appId} className="click" onClick={() => openHistory(r.mobile)}>
+              <td><Person name={r.name} sub={r.mobile} /></td>{allScope && <td>{r.owner}</td>}
+              <td><b style={{ fontWeight: 600 }}>{r.company}</b><div className="small muted">{r.role}</div></td>
+              <td><span className="trans">{r.stage} <Pill label={r.status} kind={r.outcome} /></span></td>
+              <td><span className="tag">{r.nextStage || 'Next round'}</span></td>
+              <td className="small">{r.prep.action}</td><td className="small"><span title={fmtDateTime(r.lastUpdated)}>{ago(r.lastUpdated)}</span></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+  return bare ? table : <section className="panel">{table}</section>;
+}

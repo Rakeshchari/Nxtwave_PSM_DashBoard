@@ -1,0 +1,31 @@
+# Render Blueprint — one always-on web service (paid "starter" plan: never sleeps, so the 1-minute
+# background checker keeps running). Secrets are entered in the Render dashboard (sync: false).
+services:
+  - type: web
+    name: psm-tracker
+    runtime: docker
+    plan: starter
+    region: singapore
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL            # Supabase transaction pooler (port 6543)
+        sync: false
+      - key: GOOGLE_CLIENT_ID        # OAuth client (Web application) for "Sign in with Google"
+        sync: false
+      - key: GCP_SERVICE_ACCOUNT_CLIENT_EMAIL
+        sync: false
+      - key: GCP_SERVICE_ACCOUNT_PRIVATE_KEY
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true          # Render generates a long random value
+      - key: CRON_SECRET
+        generateValue: true
+      - key: BOOTSTRAP_ADMIN_EMAILS  # first admin(s), comma-separated
+        sync: false
+      - key: ALLOWED_EMAIL_DOMAINS   # e.g. nxtwave.co.in,nxtwave.in
+        sync: false
+      - key: SYNC_INTERVAL_SECONDS
+        value: "60"
+      - key: FULL_SYNC_HOUR_IST
+        value: "7"
