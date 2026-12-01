@@ -34,14 +34,12 @@ test('PSMs cannot use admin endpoints', async () => {
   }
 });
 
-test('demo sign-in admits only users an admin added', async () => {
+test('there is no demo sign-in: only Google sign-in exists', async () => {
   const w = await world();
-  const ok = await w.api(null, 'POST', 'auth/demo', { email: 'psm1@example.com' });
-  assert.equal(ok.status, 200);
-  assert.match(String(ok.setCookie), /psm_session=.+; Path=\/; HttpOnly; SameSite=Lax/);
-  const no = await w.api(null, 'POST', 'auth/demo', { email: 'stranger@example.com' });
-  assert.equal(no.status, 403);
-  assert.match((no.body as any).error, /does not have access yet/);
+  const r = await w.api(null, 'POST', 'auth/demo', { email: 'psm1@example.com' });
+  assert.equal(r.status, 404);
+  const cfg = await w.api(null, 'GET', 'auth/config');
+  assert.deepEqual(Object.keys(cfg.body as any).sort(), ['googleClientId', 'problem']);
 });
 
 // ------------------------------------------------------------------ dashboard isolation

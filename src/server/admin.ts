@@ -217,6 +217,34 @@ export async function previewAssignmentTab(caller: Caller, link: string, tab: st
   }
 }
 
+/** Admin: can this tab be used as the Main Spreadsheet / PSM task sheet / assignment sheet? Reads only. */
+export async function previewSheetTab(caller: Caller, kind: string, link: string, tab: string) {
+  if (kind === 'assignment') return previewAssignmentTab(caller, link, tab);
+  requireAdmin(caller);
+  const id = parseSheetLink(link).id || cellText(link);
+  if (!id || !tab) throw badRequest('Choose a sheet and a tab first.');
+  let values: any[][];
+  try { values = await sheetSource().values(id, tab); } catch (e: any) { throw badRequest(e?.message ?? String(e)); }
+  const rows = Math.max(0, values.length - 1);
+  const header = (values.find((r) => (r ?? []).some((c) => cellText(c))) ?? []).map((h) => cellText(h)).filter(Boolean).slice(0, 40);
+  if (kind !== 'main' && kind !== 'task') throw badRequest('Unknown sheet kind.');
+  try {
+    if (kind === 'main') {
+      const { planMainSheetImport } = await import('@/core');
+      const plan = planMainSheetImport(values, () => '', [], 1, '');
+      return { ok: true, rows, header, summary: `${plan.configs.length} compan${plan.configs.length === 1 ? 'y' : 'ies'} found${plan.skipped.length ? `, ${plan.skipped.length} row(s) skipped` : ''}.` };
+    }
+    const { parseTaskSheet } = await import('./tasks');
+    const p = parseTaskSheet(values);
+    const users = (await q(`select lower(email) as email, lower(name) as name from psm_tracker.users where active = true`)).rows;
+    const known = new Set(users.flatMap((u) => [u.email, u.name]));
+    const unknown = Array.from(new Set(p.tasks.map((t) => t.values.psm).filter((n) => n && !known.has(n.toLowerCase()))));
+    return { ok: true, rows, header, summary: `${p.tasks.length} task row(s) found.`, unknownMentors: unknown, warnings: p.warnings.slice(0, 5) };
+  } catch (e: any) {
+    return { ok: false, rows, header, error: e?.message ?? String(e) };
+  }
+}
+
 export async function runAssignmentImport(caller: Caller, onlyMentor = '') {
   requireAdmin(caller);
   const id = await getSetting(S.ASSIGNMENT_SHEET_ID);

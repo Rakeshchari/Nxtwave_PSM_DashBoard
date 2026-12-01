@@ -3,7 +3,7 @@
  *  - GoogleSheetSource: the service account. Reads with read-only scopes. `writeCells` (a separate client with
  *    the spreadsheets scope) is used ONLY for the PSM task sheet's 4 PSM columns (src/server/tasks.ts);
  *    company sheets are never written.
- *  - MemorySheetSource: in-memory sheets for demo mode and tests
+ *  - MemorySheetSource: in-memory sheets for the tests only
  *  - LinkSheetSource: link-shared sheets, read-only (cannot write)
  */
 import { formatTimestamp, type Values } from '@/core';
@@ -129,9 +129,9 @@ export class GoogleSheetSource implements SheetSource {
   }
 }
 
-/** In-memory spreadsheets (demo mode and tests). `edit()` simulates an ISE editing a sheet. */
+/** In-memory spreadsheets (tests only). `edit()` simulates an ISE editing a sheet. */
 export class MemorySheetSource implements SheetSource {
-  readonly accountEmail = 'demo-service-account@example.com';
+  readonly accountEmail = 'test-service-account@example.com';
   canWrite = true;
   readOnly = new Set<string>(); // files the "service account" may read but not write (tests)
   writes: { id: string; tab: string; cells: CellWrite[] }[] = [];
@@ -207,7 +207,7 @@ const unescapeJs = (s: string) => s.replace(/\\(x[0-9a-f]{2}|u[0-9a-f]{4}|[^])/g
 
 /**
  * Sheets shared as "Anyone with the link can view", read through Google's public export — NO credentials.
- * Meant for demo sheets until the service account is set up. Drive metadata is not available this way, so
+ * Used when no service account is configured. Drive metadata is not available this way, so
  * an edit is detected by hashing the content: `modifiedAt` is the moment the content was first seen to change.
  * Each file is fetched at most once per `ttlMs` (one background check = one fetch per sheet).
  * Limits: no hyperlinks behind display text (plain URL cells work), and the sheets are readable by anyone
@@ -278,9 +278,8 @@ const g = globalThis as unknown as { __psmSheets?: SheetSource };
 
 export function sheetSource(): SheetSource {
   if (!g.__psmSheets) {
-    if (env.sheetSource === 'link') g.__psmSheets = new LinkSheetSource();
-    else if (env.googleConfigured) g.__psmSheets = new GoogleSheetSource();
-    else g.__psmSheets = new MemorySheetSource(); // demo mode: filled by seedDemo()
+    // Service account when configured (unless SHEET_SOURCE=link), otherwise the share-link reader.
+    g.__psmSheets = env.googleConfigured && env.sheetSource !== 'link' ? new GoogleSheetSource() : new LinkSheetSource();
   }
   return g.__psmSheets;
 }

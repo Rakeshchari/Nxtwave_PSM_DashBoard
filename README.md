@@ -19,43 +19,32 @@ A live web portal for Placement Success Managers.
 | App | Next.js 14 + TypeScript, server API with every access rule checked on the server |
 | Login | Google Identity Services. The ID token is verified on the server, then an `httpOnly` signed session cookie is issued. The user is re-checked on every request, so removing access takes effect immediately. |
 | Data | Postgres in its own `psm_tracker` schema, with row-level security on. Each company's changes are saved in one transaction. |
-| Sheet engine | The rules engine from the Apps Script version, ported unchanged (`src/core/engine.generated.js`), plus 72 app-level tests |
+| Sheet engine | The rules engine from the Apps Script version, ported unchanged (`src/core/engine.generated.js`), plus 76 app-level tests |
 | Live | Quick check every 60 s (Drive metadata first; only edited sheets are read). The browser checks every 15 s and shows a pop-up and a browser notification. A full check of every company runs daily as a safety net. |
 
-## Try it now (demo mode, no credentials)
+## Run it locally
 
 ```bash
 npm install
-npm run demo            # http://localhost:3100
+cp .env.example .env.local   # fill in DATABASE_URL, SESSION_SECRET, GOOGLE_CLIENT_ID (+ secret)
+npm run db:migrate
+npm run build && npm start   # http://localhost:3100
 ```
 
-With no `DATABASE_URL`, the app runs on an in-memory database with sample users, pools and company sheets.
+### Reading sheets without a service account
+With no service account configured, sheets are read through their share link: share the Main Spreadsheet, the
+assignment sheet, the task sheet and the company sheets as **"Anyone with the link → Viewer"**. Edits are detected
+by comparing content once per check. A sheet that isn't link-shared is reported in **Companies & sync**.
+Link-shared sheets are readable by anyone who has the link; the service account is the safer option for student data.
 
-- **Signing in:** click a sample user on the login page (no Google account needed).
-- **Seeing a change arrive:** use **Simulate an ISE update** in the yellow bar. The portal picks the change up within a minute, or immediately with **Check now**.
-- **A new company:** the fourth simulated update adds a company to the Main Spreadsheet. It is set up and monitored automatically.
-
-### Demo on your real sheets (no credentials)
-If the Main Spreadsheet, the assignment sheet and the company sheets are shared as **"Anyone with the link → Viewer"**, the portal can read them without a service account:
-
-```bash
-SHEET_SOURCE=link DEMO_MAIN_SHEET=<main sheet link> DEMO_ASSIGNMENT_SHEET=<assignment sheet link> DEMO_MENTOR_EMAILS="Rakesh=<rakesh's email>" npm run demo
-```
-
-What happens:
-- **Users:** one demo user is created per mentor in the assignment sheet, and every mentor's pool is imported.
-- **Companies:** they are discovered from the Main Spreadsheet, set up and checked every minute, as in production.
-- **Detecting edits:** without credentials, the portal fetches each sheet once per check and compares its content.
-- **Private sheets:** a sheet that isn't link-shared is reported in **Companies & sync**. Fix its link there, or in the Main Spreadsheet.
-
-Use this for demo data only. Link-shared sheets are readable by anyone who has the link, so real student data should go through the service account.
-
-Demo mode is refused in production builds unless `ALLOW_DEMO=on`. A real deploy that forgot `DATABASE_URL` therefore lets nobody in, instead of showing demo logins.
+### Vercel
+Set `SYNC_WORKER=off` and a `CRON_SECRET`, and have an external timer (e.g. cron-job.org) send
+`POST /api/cron/sync` with header `Authorization: Bearer <CRON_SECRET>` every minute.
 
 ## Tests
 
 ```bash
-npm test                # 72 tests: sync engine on the database + every API rule + edge cases + Phase 2 tasks
+npm test                # 76 tests: sync engine on the database + every API rule + edge cases + Phase 2 tasks
 npm run typecheck
 ```
 
@@ -165,7 +154,7 @@ Google doesn't push sheet edits to other applications. Every 60 seconds the serv
 
 ```
 src/core/          engine (pure, ported from the Apps Script version) + typed entry point
-src/server/        db, auth, api router, sync, pool, admin, dashboard, sheets (Google / in-memory), scheduler, demo
+src/server/        db, auth, api router, sync, pool, admin, dashboard, sheets (Google / share link / test memory), scheduler, tasks
 src/app/           pages (/, /login) and the single API route /api/[...path]
 src/components/    UI: App shell, views, pool management, admin screens, history
 db/migrations/     SQL (schema psm_tracker)

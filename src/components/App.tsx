@@ -23,8 +23,6 @@ export default function App() {
 function Shell() {
   const toast = useToast();
   const [me, setMe] = useState<Me | null>(null);
-  const [demo, setDemo] = useState(false);
-  const [demoSheets, setDemoSheets] = useState('');
   const [data, setData] = useState<any>(null);
   const [tab, setTab] = useState('overview');
   const [viewAs, setViewAs] = useState('');
@@ -53,7 +51,7 @@ function Shell() {
   }, [scopeAs, toast]);
 
   useEffect(() => {
-    api('GET', 'me').then((r) => { if (r.user?.role === 'ADMIN' && localStorage.getItem('psm-mode') === 'psm') setMode('psm'); setMe(r.user); setDemo(r.demo); setDemoSheets(r.demoSheets ?? ''); }).catch(() => { window.location.href = '/login'; });
+    api('GET', 'me').then((r) => { if (r.user?.role === 'ADMIN' && localStorage.getItem('psm-mode') === 'psm') setMode('psm'); setMe(r.user); }).catch(() => { window.location.href = '/login'; });
   }, []);
   useEffect(() => { if (me) load(); }, [me, load]);
 
@@ -103,12 +101,6 @@ function Shell() {
     catch (e: any) { toast(e.message, true); }
   }
 
-  async function simulate() {
-    try {
-      const r = await api('POST', 'demo/simulate');
-      toast(`Demo: ${r.label}. The portal picks it up on its next check (within a minute) — or press “Check now”.`);
-    } catch (e: any) { toast(e.message, true); }
-  }
 
   async function logout() {
     await api('POST', 'auth/logout').catch(() => {});
@@ -213,16 +205,6 @@ function Shell() {
         </div>
       </aside>
       <div className="main">
-        {demo && (
-          <div className="demo-bar">
-            {demoSheets === 'link' ? (
-              <><b>Demo mode</b><span>Real Google Sheets (read-only, via their share link) · demo database in memory. Edit a company sheet — it shows up here within a minute.</span></>
-            ) : (
-              <><b>Demo mode</b><span>Sample data in memory — no Google sheets involved.</span>
-                <button className="btn sm" onClick={simulate}>Simulate an ISE update</button></>
-            )}
-          </div>
-        )}
         <header className="top">
           <button className="btn ghost icon menu-btn" aria-label="Menu" onClick={() => setMenu(!menu)}><Icon name="menu" size={18} /></button>
           <div className="top-title"><h1>{title}</h1><div className="sub">{SUB[tab]}</div></div>

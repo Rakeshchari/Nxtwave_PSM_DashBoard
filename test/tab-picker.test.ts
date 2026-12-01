@@ -28,3 +28,26 @@ test('tab dropdown + preview: lists tabs, explains a bad tab, previews a good on
   const unshared = await w.api('admin@example.com', 'GET', 'admin/sheet-tabs?link=nope_not_a_sheet_000000000000000000');
   assert.equal(unshared.status, 400);
 });
+
+test('main + task sheet tab checks: right tab is confirmed, wrong tab explains why, nothing saved', async () => {
+  const w = await world();
+  const ID = 'multi_tab_sheet_000000000000000000000000';
+  w.src.add(ID, [
+    { title: 'Notes', values: [['hello']] },
+    { title: 'Companies', values: [['Company Name', 'Role', 'JOB ID', 'Internal sheet Link'], ['ABC', 'Dev', 'j1', 'https://docs.google.com/spreadsheets/d/x_0000000000000000000000/edit']] },
+    { title: 'Tasks', values: [['Job ID', 'Company Name', 'Task Done by (PSM)'], ['t1', 'ABC', 'PSM 1'], ['t2', 'XYZ', 'Faraaz']] },
+  ]);
+  const check = async (kind: string, tab: string) => (await w.api('admin@example.com', 'GET', `admin/sheet-preview?kind=${kind}&link=${ID}&tab=${encodeURIComponent(tab)}`)).body as any;
+  assert.equal((await check('main', 'Companies')).ok, true);
+  assert.match((await check('main', 'Companies')).summary, /1 company found/);
+  const badMain = await check('main', 'Notes');
+  assert.equal(badMain.ok, false);
+  assert.match(badMain.error, /Company Name/);
+  const task = await check('task', 'Tasks');
+  assert.equal(task.ok, true);
+  assert.match(task.summary, /2 task row/);
+  assert.deepEqual(task.unknownMentors, ['Faraaz']);
+  assert.equal((await check('task', 'Companies')).ok, false);
+  assert.equal((await w.api('psm1@example.com', 'GET', `admin/sheet-preview?kind=task&link=${ID}&tab=Tasks`)).status, 403);
+  assert.equal((await w.sql(`select count(*)::int n from psm_tracker.tasks`))[0].n, 0, 'nothing saved');
+});

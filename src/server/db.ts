@@ -1,42 +1,24 @@
 /**
  * Postgres access. Production: Supabase through the transaction pooler (no session state, so every
  * multi-statement change goes through tx(), which runs BEGIN…COMMIT on one connection).
- * Demo mode (no DATABASE_URL): an in-memory Postgres (pg-mem) with the real migrations and sample data.
+ * Tests inject an in-memory Postgres with setPoolForTests().
  */
-import fs from 'node:fs';
-import path from 'node:path';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { env } from './env';
 
-type Db = { pool: Pool; demo: boolean; ready: Promise<void> };
+type Db = { pool: Pool; ready: Promise<void> };
 const g = globalThis as unknown as { __psmDb?: Db };
 
 export interface Q { query<T extends QueryResultRow = any>(sql: string, params?: unknown[]): Promise<{ rows: T[]; rowCount: number | null }> }
 
-function migrationsSql(): string[] {
-  const dir = path.join(process.cwd(), 'db', 'migrations');
-  return fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort().map((f) => fs.readFileSync(path.join(dir, f), 'utf8'));
-}
-
-/** Statements pg-mem cannot run (row-level security) are marked "-- pgmem:skip" in the migrations. */
+/** Statements pg-mem (tests) cannot run (row-level security) are marked "-- pgmem:skip" in the migrations. */
 export function forPgMem(sql: string): string {
   const kept = sql.split('\n').filter((l) => !/--\s*pgmem:skip/.test(l)).join('\n');
   return kept.replace(/--.*$/gm, '').trim() ? kept : 'select 1';
 }
 
 function create(): Db {
-  if (env.demoMode) {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { newDb } = require('pg-mem');
-    const mem = newDb();
-    migrationsSql().forEach((sql) => mem.public.none(forPgMem(sql)));
-    const { Pool: MemPool } = mem.adapters.createPg();
-    const pool = new MemPool() as Pool;
-    const db: Db = { pool, demo: true, ready: Promise.resolve() };
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    db.ready = require('./demo').seedDemo(pool);
-    return db;
-  }
+  if (!env.databaseUrl) throw new Error('DATABASE_URL is not set.');
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { Pool: PgPool } = require('pg');
   const pool: Pool = new PgPool({
@@ -49,7 +31,7 @@ function create(): Db {
     application_name: 'psm-tracker',
   });
   pool.on('error', (err) => console.warn('[db] idle client error:', err.message));
-  return { pool, demo: false, ready: Promise.resolve() };
+  return { pool, ready: Promise.resolve() };
 }
 
 function db(): Db {
@@ -59,10 +41,9 @@ function db(): Db {
 
 /** Tests inject their own pool here. */
 export function setPoolForTests(pool: Pool) {
-  g.__psmDb = { pool, demo: true, ready: Promise.resolve() };
+  g.__psmDb = { pool, ready: Promise.resolve() };
 }
 
-export const isDemo = () => db().demo;
 
 export async function q<T extends QueryResultRow = any>(sql: string, params: unknown[] = []) {
   const d = db();

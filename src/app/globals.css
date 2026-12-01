@@ -280,7 +280,6 @@ tr.off td { color: var(--muted); }
 .toast-stack { position: fixed; bottom: 20px; right: 20px; display: flex; flex-direction: column; gap: 10px; z-index: 60; max-width: min(420px, 92vw); }
 .toast { background: var(--card); color: var(--text); border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 12px 14px; border-radius: 12px; box-shadow: var(--shadow-lg); animation: rise .2s ease; font-size: 13.5px; }
 .toast.error { border-left-color: var(--bad); }
-.demo-bar { background: var(--warn-soft); color: var(--warn-ink); padding: 8px 28px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); font-size: 13px; }
 .alert { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 12px; background: var(--warn-soft); color: var(--warn-ink); border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); }
 .alert.bad { background: var(--bad-soft); color: var(--bad-ink); border-color: color-mix(in srgb, var(--bad) 30%, transparent); }
 .issues { margin: 0; padding-left: 18px; color: var(--bad-ink); }
@@ -308,10 +307,6 @@ tr.off td { color: var(--muted); }
 .login-box { width: min(400px, 100%); }
 .login-box h1 { margin: 0 0 4px; font-size: 26px; letter-spacing: -.02em; }
 .login-box .err { background: var(--bad-soft); color: var(--bad-ink); padding: 10px 12px; border-radius: 10px; margin: 14px 0 0; }
-.demo-users { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
-.demo-user { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); cursor: pointer; text-align: left; transition: border-color .12s, box-shadow .12s; }
-.demo-user:hover { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
-.demo-user .person small { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------------------------------------------------------------- responsive */
 @media (max-width: 1100px) { .grid.two, .grid.even { grid-template-columns: 1fr; } .search input { width: 180px; } }
@@ -399,3 +394,4 @@ tr.off td { color: var(--muted); }
   .task-detail { grid-template-columns: 1fr; }
   .task-grid { grid-template-columns: 1fr; }
 }
+.sheet-pick { grid-column: 1 / -1; display: grid; gap: 10px; padding-bottom: 14px; border-bottom: 1px solid var(--line-2); }

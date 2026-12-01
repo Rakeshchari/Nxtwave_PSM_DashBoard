@@ -10,9 +10,9 @@ import crypto from 'node:crypto';
 import type { Caller } from '@/core';
 import { formatTimestamp } from '@/core';
 import * as admin from './admin';
-import { SESSION_COOKIE, SESSION_DAYS, currentUser, demoSignIn, signInWithGoogle } from './auth';
+import { SESSION_COOKIE, SESSION_DAYS, currentUser, signInWithGoogle } from './auth';
 import { getDashboard, getHistory, getUpdates, markRead } from './dashboard';
-import { isDemo, q } from './db';
+import { q } from './db';
 import { env } from './env';
 import { HttpError, badRequest, forbidden, notFound } from './errors';
 import * as pool from './pool';
@@ -65,21 +65,15 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
   if (a === 'health' && m === 'GET') {
     let db = 'ok';
     try { await q('select 1 as x'); } catch { db = 'unavailable'; }
-    return ok({ status: 'ok', db, demo: isDemo(), time: formatTimestamp() });
+    return ok({ status: 'ok', db, time: formatTimestamp() });
   }
   if (a === 'auth') {
     if (b === 'config' && m === 'GET') {
-      const demo = isDemo() && env.demoAllowed;
-      const demoUsers = demo ? (await q(`select email, name, role from psm_tracker.users where active = true order by role, name`)).rows : [];
-      const problem = !env.databaseUrl && !demo ? 'The server is not configured: DATABASE_URL is missing.' : '';
-      return ok({ googleClientId: env.googleClientId, demo, demoSheets: demo ? (await import('./demo')).demoSheets() : '', demoUsers, problem });
+      const problem = !env.databaseUrl ? 'The server is not configured: DATABASE_URL is missing.' : '';
+      return ok({ googleClientId: env.googleClientId, problem });
     }
     if (b === 'google' && m === 'POST') {
       const { caller, token } = await signInWithGoogle(body.credential);
-      return ok({ user: caller }, cookie(token, SESSION_DAYS * 86400));
-    }
-    if (b === 'demo' && m === 'POST') {
-      const { caller, token } = await demoSignIn(body.email);
       return ok({ user: caller }, cookie(token, SESSION_DAYS * 86400));
     }
     if (b === 'logout' && m === 'POST') return ok({ ok: true }, cookie('', 0));
@@ -97,8 +91,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
   if (!me) return { status: 401, body: { error: 'Please sign in.' } };
 
   if (a === 'me' && m === 'GET') {
-    const demo = isDemo() && env.demoAllowed;
-    return ok({ user: me, demo, demoSheets: demo ? (await import('./demo')).demoSheets() : '' });
+    return ok({ user: me });
   }
   if (a === 'dashboard' && m === 'GET') return ok(await getDashboard(me, req.query.get('viewAs')));
   if (a === 'updates' && m === 'GET') return ok(await getUpdates(me, req.query.get('since') ?? '', req.query.get('viewAs')));
@@ -143,11 +136,6 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     });
   }
 
-  if (a === 'demo' && b === 'simulate' && m === 'POST') {
-    if (!isDemo() || !env.demoAllowed) throw notFound();
-    const { simulateNextEdit } = await import('./demo');
-    return ok(simulateNextEdit());
-  }
 
   // ---------------------------------------------------------------- admin
   if (a === 'admin') {
@@ -172,6 +160,9 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
       if (m === 'PUT') return ok(await admin.saveAdminSettings(me, body));
     }
     if (b === 'sheet-tabs' && m === 'GET') return ok(await admin.listSheetTabs(me, req.query.get('link') ?? ''));
+    if (b === 'sheet-preview' && m === 'GET') {
+      return ok(await admin.previewSheetTab(me, req.query.get('kind') ?? '', req.query.get('link') ?? '', req.query.get('tab') ?? ''));
+    }
     if (b === 'import' && c === 'assignments' && d === 'preview' && m === 'GET') {
       return ok(await admin.previewAssignmentTab(me, req.query.get('link') ?? '', req.query.get('tab') ?? ''));
     }

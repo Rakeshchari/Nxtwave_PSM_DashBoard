@@ -274,9 +274,12 @@ function GoogleAccountPanel({ info, onChange }: { info: any; onChange: (s: any) 
   );
 }
 
-// ====================================================================== Assigned-candidates sheet: pick the tab
-/** Paste link → "Load tabs" → pick a tab from the dropdown → preview of what an import would do (nothing is saved). */
-function AssignmentTabPicker({ sheet, tab, onSheet, onTab }: { sheet: string; tab: string; onSheet: (v: string) => void; onTab: (v: string) => void }) {
+// ====================================================================== Sheet link + tab dropdown (all sheets)
+/** Paste link → "Load tabs" → pick a tab → a read-only check of that tab (nothing is saved until "Save"). */
+function SheetTabPicker({ kind, label, sheet, tab, onSheet, onTab, needs }: {
+  kind: 'main' | 'task' | 'assignment'; label: string; sheet: string; tab: string; needs: string;
+  onSheet: (v: string) => void; onTab: (v: string) => void;
+}) {
   const toast = useToast();
   const [tabs, setTabs] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -291,38 +294,42 @@ function AssignmentTabPicker({ sheet, tab, onSheet, onTab }: { sheet: string; ta
     onTab(t); setPreview(null);
     if (!t) return;
     setBusy(true);
-    try { setPreview({ tab: t, ...(await api('GET', `admin/import/assignments/preview?link=${encodeURIComponent(sheet)}&tab=${encodeURIComponent(t)}`)) }); }
+    try { setPreview({ tab: t, ...(await api('GET', `admin/sheet-preview?kind=${kind}&link=${encodeURIComponent(sheet)}&tab=${encodeURIComponent(t)}`)) }); }
     catch (e: any) { toast(e.message, true); }
     setBusy(false);
   }
   return (
-    <div style={{ gridColumn: '1 / -1', display: 'grid', gap: 10 }}>
+    <div className="sheet-pick">
       <div className="form-grid">
-        <label className="field" style={{ gridColumn: 'span 2' }}>Assigned-candidates (PSM-wise) sheet link
+        <label className="field" style={{ gridColumn: 'span 2' }}>{label}
           <input type="text" value={sheet} onChange={(e) => { onSheet(e.target.value); setTabs(null); setPreview(null); }} placeholder="https://docs.google.com/spreadsheets/d/…" /></label>
         <div><button type="button" className="btn ghost" disabled={!sheet || busy} onClick={loadTabs}>{busy && !tabs ? 'Loading…' : 'Load tabs'}</button></div>
       </div>
       {tabs ? (
-        <label className="field" style={{ maxWidth: 420 }}>Which tab has the assigned candidates?
+        <label className="field" style={{ maxWidth: 420 }}>Which tab?
           <select value={tab} onChange={(e) => pick(e.target.value)}>
             <option value="">— choose a tab ({tabs.length}) —</option>
             {tabs.map((t) => <option key={t} value={t}>{t}</option>)}
           </select></label>
-      ) : tab ? <div className="small muted">Saved tab: <b>{tab}</b> — click “Load tabs” to change it.</div> : null}
+      ) : tab ? <div className="small muted">Saved tab: <b>{tab}</b> — click “Load tabs” to change it.</div>
+        : sheet ? <div className="small muted">No tab chosen yet — click “Load tabs”.</div> : null}
       {busy && tabs && <div className="small muted">Checking the tab…</div>}
       {preview && (preview.ok ? (
         <div className="write-status WRITTEN" style={{ display: 'block' }}>
-          <b>“{preview.tab}” can be imported.</b> {preview.rows} rows · would add <b>{preview.toAdd}</b> new candidate(s) · {preview.alreadyPresent} already in the portal · {preview.noMentor} without a PSM
-          {Object.keys(preview.perMentor).length > 0 && <div>Per PSM: {Object.entries(preview.perMentor).map(([k, v]) => `${k} ${v}`).join(', ')}</div>}
-          {preview.unknownMentors.length > 0 && <div style={{ color: 'var(--bad-ink)' }}>Not users yet: {preview.unknownMentors.join(', ')} — add them in Users &amp; access with exactly that name.</div>}
-          {(preview.invalid > 0 || preview.conflicts > 0) && <div>{preview.invalid} row(s) with a missing/invalid mobile, {preview.conflicts} with conflicting PSMs — skipped.</div>}
-          <div className="small">Nothing is imported yet: click <b>Save</b>, then <b>Import now</b> below.</div>
+          {kind === 'assignment' ? (
+            <><b>“{preview.tab}” can be imported.</b> {preview.rows} rows · would add <b>{preview.toAdd}</b> new candidate(s) · {preview.alreadyPresent} already in the portal · {preview.noMentor} without a PSM
+              {Object.keys(preview.perMentor).length > 0 && <div>Per PSM: {Object.entries(preview.perMentor).map(([k, v]) => `${k} ${v}`).join(', ')}</div>}
+              {(preview.invalid > 0 || preview.conflicts > 0) && <div>{preview.invalid} row(s) with a missing/invalid mobile, {preview.conflicts} with conflicting PSMs — skipped.</div>}</>
+          ) : <><b>“{preview.tab}” looks right.</b> {preview.summary}</>}
+          {preview.unknownMentors?.length > 0 && <div style={{ color: 'var(--bad-ink)' }}>Not users yet: {preview.unknownMentors.join(', ')} — add them in Users &amp; access with exactly that name.</div>}
+          {preview.warnings?.length > 0 && <div className="small">{preview.warnings.join(' · ')}</div>}
+          <div className="small">Nothing is saved yet: click <b>Save</b> below.</div>
         </div>
       ) : (
         <div className="write-status FAILED" style={{ display: 'block' }}>
-          <b>“{preview.tab}” can’t be imported:</b> {preview.error}
+          <b>“{preview.tab}” can’t be used:</b> {preview.error}
           {preview.header?.length > 0 && <div className="small">Its columns: {preview.header.join(' · ')}</div>}
-          <div className="small">It needs a mobile column (Mobile / Number / Phone…) and a PSM column (Mentor / PSM / Assigned Mentor…) in the same tab.</div>
+          <div className="small">It needs {needs}.</div>
         </div>
       ))}
     </div>
@@ -374,12 +381,15 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
       <div className="panel pad" style={{ marginTop: 16 }}>
         <h2>Sheets</h2>
         <form className="form-grid" onSubmit={save}>
-          <label className="field" style={{ gridColumn: 'span 2' }}>Main Spreadsheet (company master) link<input type="text" value={form.mainSpreadsheet} onChange={(e) => setForm({ ...form, mainSpreadsheet: e.target.value })} /></label>
-          <label className="field">Its tab name<input type="text" value={form.mainSheetName} onChange={(e) => setForm({ ...form, mainSheetName: e.target.value })} /></label>
-          <AssignmentTabPicker sheet={form.assignmentSheet} tab={form.assignmentTab}
+          <SheetTabPicker kind="main" label="Main Spreadsheet (company master) link" sheet={form.mainSpreadsheet} tab={form.mainSheetName}
+            needs="a “Company Name” column and an “Internal Sheet Link” column in the same header row"
+            onSheet={(v) => setForm((f) => ({ ...f, mainSpreadsheet: v }))} onTab={(v) => setForm((f) => ({ ...f, mainSheetName: v }))} />
+          <SheetTabPicker kind="assignment" label="Assigned-candidates (PSM-wise) sheet link" sheet={form.assignmentSheet} tab={form.assignmentTab}
+            needs="a mobile column (Mobile / Mobile Number / Phone…) and a PSM column (Mentor / PSM / Assigned Mentor…) in the same tab"
             onSheet={(v) => setForm((f) => ({ ...f, assignmentSheet: v }))} onTab={(v) => setForm((f) => ({ ...f, assignmentTab: v }))} />
-          <label className="field" style={{ gridColumn: 'span 2' }}>PSM task sheet (“Edge Team PC || PSM Task Coordination”) link<input type="text" value={form.taskSheet} placeholder="https://docs.google.com/spreadsheets/d/…" onChange={(e) => setForm({ ...form, taskSheet: e.target.value })} /></label>
-          <label className="field">Its tab (blank = first)<input type="text" value={form.taskTab} onChange={(e) => setForm({ ...form, taskTab: e.target.value })} /></label>
+          <SheetTabPicker kind="task" label="PSM task sheet (“Edge Team PC || PSM Task Coordination”) link" sheet={form.taskSheet} tab={form.taskTab}
+            needs="“Company Name” and “Task Done by (PSM)” columns in the same header row"
+            onSheet={(v) => setForm((f) => ({ ...f, taskSheet: v }))} onTab={(v) => setForm((f) => ({ ...f, taskTab: v }))} />
           <div><button className="btn">Save</button></div>
         </form>
       </div>

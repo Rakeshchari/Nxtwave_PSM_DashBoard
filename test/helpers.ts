@@ -30,6 +30,9 @@ export function companyB(step: 1 | 2) {
     ['Sai', '9876500006', '']];
 }
 
+process.env.SESSION_SECRET ||= 'test-session-secret-0123456789abcdefghijklmnop';
+process.env.DATABASE_URL ||= 'postgresql://tests-use-an-in-memory-pool/none';
+
 export async function world() {
   const mem = newDb();
   const dir = path.join(__dirname, '..', 'db', 'migrations');

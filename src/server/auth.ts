@@ -5,11 +5,10 @@
  *  3. Only emails an admin added (active) get in; BOOTSTRAP_ADMIN_EMAILS become ADMIN on first sign-in.
  *  4. Session = HMAC-signed, httpOnly cookie holding only the email + expiry. Every request re-loads the user
  *     from the database, so removing someone's access takes effect immediately.
- * Demo sign-in (pick a sample user) exists ONLY in demo mode (in-memory database, no DATABASE_URL).
  */
 import crypto from 'node:crypto';
 import type { Caller } from '@/core';
-import { isDemo, q } from './db';
+import { q } from './db';
 import { env } from './env';
 import { HttpError } from './errors';
 
@@ -55,9 +54,7 @@ async function admit(email: string, name: string): Promise<Caller> {
   }
   let u = (await q(`select email, name, role, active from psm_tracker.users where email = $1`, [e])).rows[0];
   if (!u && env.bootstrapAdmins.includes(e)) {
-    // Use the MENTOR name from the assignment sheet when known (e.g. "Rakesh"), so the pool import matches this admin.
-    const mentor = Object.entries(env.demoMentorEmails).find(([, em]) => em === e)?.[0];
-    const display = mentor ? mentor.replace(/\b\w/g, (c) => c.toUpperCase()) : name || e;
+    const display = name || e;
     await q(`insert into psm_tracker.users (email, name, role, active, created_by) values ($1, $2, 'ADMIN', true, 'bootstrap')`, [e, display]);
     u = { email: e, name: display, role: 'ADMIN', active: true };
   }
@@ -86,9 +83,3 @@ export async function signInWithGoogle(credential: string): Promise<{ caller: Ca
   return { caller, token: signSession(caller.email) };
 }
 
-/** Demo mode only: sign in as one of the sample users. */
-export async function demoSignIn(email: string): Promise<{ caller: Caller; token: string }> {
-  if (!isDemo() || !env.demoAllowed) throw new HttpError(404, 'Not found.');
-  const caller = await admit(String(email ?? ''), '');
-  return { caller, token: signSession(caller.email) };
-}

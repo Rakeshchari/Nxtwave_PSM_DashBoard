@@ -9,8 +9,7 @@
     "start": "next start -p ${PORT:-3100}",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts",
-    "db:migrate": "tsx scripts/db-migrate.ts",
-    "demo": "next dev -p 3100"
+    "db:migrate": "tsx scripts/db-migrate.ts"
   },
   "engines": {
     "node": ">=20"
