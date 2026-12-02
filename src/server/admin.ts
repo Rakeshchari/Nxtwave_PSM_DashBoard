@@ -176,7 +176,14 @@ export async function saveAdminSettings(caller: Caller, input: Record<string, st
     || (input.taskTab !== undefined && cellText(input.taskTab) !== (await getSetting(S.TASK_SHEET_TAB)));
   if (input.taskSheet !== undefined) await setSetting(S.TASK_SHEET_ID, idOf(input.taskSheet));
   if (input.taskTab !== undefined) await setSetting(S.TASK_SHEET_TAB, cellText(input.taskTab));
-  if (taskChanged) await setSetting(S.TASK_SHEET_MODIFIED, ''); // read the (new) task sheet on the next check
+  if (taskChanged) {
+    // New task sheet/tab: everything already in it is history. Take that starting point right now (so rows an ISE
+    // adds a minute later still count as new); if the sheet can't be read yet, the first successful read does it.
+    await setSetting(S.TASK_SHEET_MODIFIED, '');
+    await setSetting(S.TASK_BASELINE_PENDING, '1');
+    const { syncTasks } = await import('./tasks');
+    await syncTasks(undefined, true).catch(() => null);
+  }
   return getAdminSettings(caller);
 }
 

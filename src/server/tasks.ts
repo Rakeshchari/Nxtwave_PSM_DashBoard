@@ -204,7 +204,9 @@ export async function syncTasks(src: SheetSource = sheetSource(), force = false)
       return byEmail.has(n) ? n : byName.get(n) ?? null;
     };
 
-    const existing = new Map((await q(`select task_key, psm_email, write_status from psm_tracker.tasks`)).rows.map((r) => [r.task_key, r]));
+    const existing = new Map((await q(`select task_key, psm_email, write_status, ignored from psm_tracker.tasks`)).rows.map((r) => [r.task_key, r]));
+    // Just after a (new) task sheet was saved: everything already in it is history — remember it, notify nothing.
+    const baseline = (await getSetting(S.TASK_BASELINE_PENDING)) === '1';
     const firstRead = !existing.size && !(await getSetting(S.TASK_SHEET_MODIFIED));
     const present: string[] = [];
     for (const t of parsed.tasks) {
@@ -213,6 +215,7 @@ export async function syncTasks(src: SheetSource = sheetSource(), force = false)
       if (v.psm && !email) out.unmatched.push(`${v.company || v.jobId}: "${v.psm}"`);
       const prev = existing.get(t.key);
       present.push(t.key);
+      if (prev?.ignored && !baseline) continue; // old row from the starting point: never a task, whatever happens to it later
       const row = {
         job_id: v.jobId, sheet_row: t.row, present: true, listed_date: v.listedDate, product: v.product, company_name: v.company,
         pc: v.pc, crm: v.crm, tech_stack: v.tech, hubspot_link: v.hubspot, remarks: v.remarks, internal_sheet: v.internal, jd: v.jd,
@@ -220,6 +223,7 @@ export async function syncTasks(src: SheetSource = sheetSource(), force = false)
         assigned_psm: v.psm, psm_email: email, sheet_input: v.input, sheet_output: v.output, sheet_logic: v.logic,
         sheet_delivered: v.delivered, other_json: JSON.stringify(t.other), updated_at: now,
       };
+      if (baseline) (row as Record<string, unknown>).ignored = true;
       const cols = Object.keys(row);
       if (!prev) {
         await q(`insert into psm_tracker.tasks (task_key, first_seen_at, ${cols.join(', ')}) values ($1, $2, ${cols.map((_, i) => '$' + (i + 3)).join(', ')})
@@ -228,6 +232,7 @@ export async function syncTasks(src: SheetSource = sheetSource(), force = false)
       } else {
         await q(`update psm_tracker.tasks set ${cols.map((c, i) => `${c} = $${i + 2}`).join(', ')} where task_key = $1`, [t.key, ...Object.values(row)]);
       }
+      if (baseline) { if (!prev) out.added--; continue; } // starting point: no notification
       // Notify the picked PSM once — new task, or re-assigned to someone else. Already-delivered rows never notify,
       // and on the very first read only rows that are still open notify (no flood from history).
       const delivered = !!(v.delivered || (firstRead && v.output));
@@ -239,6 +244,7 @@ export async function syncTasks(src: SheetSource = sheetSource(), force = false)
     for (const k of existing.keys()) {
       if (!still.has(k)) await q(`update psm_tracker.tasks set present = false where task_key = $1 and present = true`, [k]);
     }
+    if (baseline) await setSetting(S.TASK_BASELINE_PENDING, '');
     await setSetting(S.TASK_SHEET_MODIFIED, modified);
     await setSetting(S.TASK_LAST_READ, now);
     await setSetting(S.TASK_LAST_ERROR, '');
@@ -291,7 +297,7 @@ export async function listTasks(caller: Caller, viewAs?: string | null) {
   const scope = caller.role === 'ADMIN' ? (viewAs ? viewAs.toLowerCase() : null) : caller.email;
   const r = await q(
     `select t.*, u.name as psm_user_name from psm_tracker.tasks t left join psm_tracker.users u on u.email = t.psm_email
-      where t.present = true ${scope === null ? '' : 'and t.psm_email = $1'} order by t.first_seen_at desc, t.sheet_row desc`,
+      where t.present = true and not t.ignored ${scope === null ? '' : 'and t.psm_email = $1'} order by t.first_seen_at desc, t.sheet_row desc`,
     scope === null ? [] : [scope]);
   const w = await resolveWriter();
   const { id, tab } = await taskSheet();
@@ -307,7 +313,7 @@ async function loadTask(caller: Caller, key: string) {
   const t = r.rows[0];
   const scope = ACCESS(caller);
   // Another PSM's task looks exactly like a missing one.
-  if (!t || (scope !== null && t.psm_email !== scope)) throw notFound('Task not found.');
+  if (!t || t.ignored || (scope !== null && t.psm_email !== scope)) throw notFound('Task not found.');
   return t;
 }
 
@@ -324,7 +330,7 @@ export async function getTask(caller: Caller, key: string) {
 export async function taskSummary(scope: string | null) {
   const r = await q(
     `select sheet_delivered, sub_delivered, write_status, deadline, psm_email, assigned_psm from psm_tracker.tasks
-      where present = true ${scope === null ? '' : 'and psm_email = $1'}`, scope === null ? [] : [scope]);
+      where present = true and not ignored ${scope === null ? '' : 'and psm_email = $1'}`, scope === null ? [] : [scope]);
   const s = { total: 0, open: 0, dueSoon: 0, overdue: 0, delivered: 0, pendingWrites: 0, unmatched: 0 };
   for (const t of r.rows) {
     s.total++;

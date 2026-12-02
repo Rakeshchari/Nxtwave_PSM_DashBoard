@@ -64,7 +64,7 @@ export async function getDashboard(caller: Caller, viewAs?: string | null) {
     data.admin.unassigned = un.rows[0].n;
     // Companies that could not be set up (e.g. sheet not shared) — never synced, so not in syncHealth.
     data.admin.taskIssues = (await q(
-      `select company_name, job_id, assigned_psm from psm_tracker.tasks where present = true and psm_email is null and assigned_psm <> '' order by company_name`)).rows
+      `select company_name, job_id, assigned_psm from psm_tracker.tasks where present = true and not ignored and psm_email is null and assigned_psm <> '' order by company_name`)).rows
       .map((r) => ({ company: r.company_name || r.job_id, psm: r.assigned_psm }));
     data.admin.setupFailures = companies
       .filter((c) => /^FAILED/i.test(String(c.Auto_Setup ?? '')))

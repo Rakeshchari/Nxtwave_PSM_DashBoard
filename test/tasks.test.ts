@@ -234,3 +234,34 @@ test('settings: admins set the task sheet; a missing header is reported, not cra
   const psm = await w.api('psm1@example.com', 'PUT', 'admin/settings', { taskSheet: 'x' });
   assert.equal(psm.status, 403);
 });
+
+test('connecting the real task sheet: rows already in it are ignored; only rows added afterwards become tasks', async () => {
+  const w = await setup([row('demo-1', 'Old Demo Co', 'PSM 1')]);
+  await runSync({ mode: 'quick' });
+  assert.equal((await taskNotes(w, 'psm1@example.com')).length, 1);
+
+  // admin switches to the original sheet, which already holds two rows (one still open, one for PSM 2)
+  const REAL = 'real_task_sheet_000000000000000000000000';
+  w.src.add(REAL, [{ title: 'Sheet1', values: [HEADER, row('old-1', 'Existing One', 'PSM 1'), row('old-2', 'Existing Two', 'PSM 2')] }]);
+  const save = await w.api('admin@example.com', 'PUT', 'admin/settings', { taskSheet: REAL, taskTab: '' });
+  assert.equal(save.status, 200);
+
+  await runSync({ mode: 'full' });
+  const visible = async (email: string) => ((await w.api(email, 'GET', 'tasks')).body as any).tasks.map((t: any) => t.company);
+  assert.deepEqual(await visible('psm1@example.com'), [], 'old demo task and existing rows are not tasks');
+  assert.deepEqual(await visible('admin@example.com'), []);
+  assert.equal((await taskNotes(w, 'psm2@example.com')).length, 0, 'no notification for history');
+  assert.equal((await taskNotes(w, 'psm1@example.com')).length, 1, 'only the earlier demo notification remains');
+  assert.equal((await w.api('psm1@example.com', 'GET', 'tasks/' + encodeURIComponent('J:old-1'))).status, 404);
+
+  // an ISE edits an old row and adds a brand-new company
+  w.at(10);
+  w.edit(REAL, 'Sheet1', [HEADER, row('old-1', 'Existing One', 'PSM 2'), row('old-2', 'Existing Two', 'PSM 2'), row('new-1', 'Fresh Co', 'PSM 1')]);
+  await runSync({ mode: 'quick' });
+  assert.deepEqual(await visible('psm1@example.com'), ['Fresh Co']);
+  assert.deepEqual(await visible('psm2@example.com'), [], 'edited old row stays ignored');
+  assert.equal((await taskNotes(w, 'psm1@example.com')).length, 2);
+  assert.equal((await taskNotes(w, 'psm2@example.com')).length, 0);
+  const dash = await w.api('admin@example.com', 'GET', 'dashboard');
+  assert.equal((dash.body as any).tasks.total, 1);
+});
