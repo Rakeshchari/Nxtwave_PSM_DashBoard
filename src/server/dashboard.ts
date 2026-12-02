@@ -54,7 +54,7 @@ export async function getDashboard(caller: Caller, viewAs?: string | null) {
   const data = buildDashboardData(t, caller, { viewAs: scope });
   data.unreadCount = unreadAll.rows[0].n;
   // Phase 2: shortlisting-task notifications open the task (event id TASK:<task key>:<email>).
-  const taskOf = new Map(notes.rows.filter((n) => n.type === 'TASK_ASSIGNED').map((n) => [n.id, String(n.event_id).replace(/^TASK:/, '').replace(/:[^:]*$/, '')]));
+  const taskOf = new Map(notes.rows.filter((n) => n.type === 'TASK_ASSIGNED').map((n) => [n.id, String(n.event_id).replace(/^TASK:/, '').replace(/:[^:]*$/, '').replace(/@\d*$/, '')]));
   for (const n of data.notifications) if (taskOf.has(n.id)) n.taskKey = taskOf.get(n.id);
   const { taskSummary } = await import('./tasks');
   data.tasks = await taskSummary(scope);

@@ -1,8 +1,11 @@
 /**
  * Phase 2 — shortlisting tasks from the "Edge Team PC || PSM Task Coordination" sheet.
  *
- *  1. ISEs add a company row and pick a PSM in "Task Done by (PSM)".
- *  2. Every check reads the sheet (only when it changed) and stores each row as a task, keyed by Job ID.
+ *  1. ISEs add a NEW ROW AT THE BOTTOM of the sheet for every request (a company that comes again gets another
+ *     row) and pick a PSM in "Task Done by (PSM)".
+ *  2. The portal remembers the last row it has seen (setting task_last_row). Rows below it are new requests and
+ *     become tasks keyed N:<row>; rows above it are history and are ignored. Rows are re-read for edits only
+ *     while they are tasks.
  *  3. The picked PSM gets ONE notification per task (event id TASK:<key>:<email>, unique in the database).
  *     Re-assigning to another PSM notifies the new PSM. Rows that are already delivered never notify.
  *  4. The PSM fills Input / Output / Shortlisting Logic / Delivered in the portal and clicks "Update the sheet".
@@ -64,12 +67,8 @@ export interface ParsedTask {
 }
 export interface ParsedSheet { headerRow: number; cols: Partial<Record<TaskField, number>>; tasks: ParsedTask[]; warnings: string[] }
 
-export function taskKey(jobId: string, company: string, listedDate: string, assignedAt: string): string {
-  const j = cellText(jobId).toLowerCase();
-  if (j) return 'J:' + j;
-  const h = crypto.createHash('sha1').update([company, listedDate, assignedAt].map((x) => cellText(x).toLowerCase()).join('|')).digest('hex');
-  return 'R:' + h.slice(0, 16);
-}
+/** One task per sheet row: the row number is its identity (a company can come again on a later row, same Job ID). */
+export const taskKeyForRow = (row: number) => 'N:' + row;
 
 /** Finds the header (first 10 rows, needs "Company Name" + "Task Done by (PSM)") and returns one task per row. */
 export function parseTaskSheet(values: unknown[][]): ParsedSheet {
@@ -93,15 +92,12 @@ export function parseTaskSheet(values: unknown[][]): ParsedSheet {
   if (missing.length) warnings.push(`Columns not found (cannot be updated from the portal): ${missing.join(', ')}`);
 
   const tasks: ParsedTask[] = [];
-  const seen = new Map<string, number>();
   for (let r = headerRow + 1; r < values.length; r++) {
     const row = values[r] ?? [];
     const get = (f: TaskField) => (cols[f] !== undefined ? cellText(row[cols[f]!]) : '');
     const v = Object.fromEntries((Object.keys(TASK_FIELDS) as TaskField[]).map((f) => [f, get(f)])) as Record<TaskField, string>;
     if (!v.company && !v.jobId) continue; // empty / spacer row
-    const key = taskKey(v.jobId, v.company, v.listedDate, v.assignedAt);
-    if (seen.has(key)) { warnings.push(`Row ${r + 1}: same Job ID as row ${seen.get(key)} — ignored (first row wins)`); continue; }
-    seen.set(key, r + 1);
+    const key = taskKeyForRow(r + 1);
     const other: Record<string, string> = {};
     header.forEach((h, i) => { const t = cellText(row[i]); if (!mapped.has(i) && cellText(h) && t) other[cellText(h)] = t; });
     tasks.push({ key, row: r + 1, values: v, other });
@@ -207,18 +203,45 @@ export async function syncTasks(src: SheetSource = sheetSource(), force = false)
       return byEmail.has(n) ? n : byName.get(n) ?? null;
     };
 
-    const existing = new Map((await q(`select task_key, psm_email, write_status, ignored from psm_tracker.tasks`)).rows.map((r) => [r.task_key, r]));
-    // Just after a (new) task sheet was saved: everything already in it is history — remember it, notify nothing.
-    const baseline = (await getSetting(S.TASK_BASELINE_PENDING)) === '1';
-    const firstRead = !existing.size && !(await getSetting(S.TASK_SHEET_MODIFIED));
+    const existing = new Map((await q(`select task_key, psm_email, write_status, ignored, company_name, first_seen_at from psm_tracker.tasks`)).rows.map((r) => [r.task_key, r]));
+    // The last row of the sheet that has content = "where we are". Rows below it, later, are new requests.
+    const maxRow = parsed.tasks.length ? Math.max(...parsed.tasks.map((x) => x.row)) : parsed.headerRow + 1;
+    let last = Number(await getSetting(S.TASK_LAST_ROW)) || 0;
+    if (!last) last = (await q(`select coalesce(max(sheet_row), 0)::int as n from psm_tracker.tasks where ignored = true`)).rows[0].n; // starting point taken by an earlier version
+    // Just after a (new) task sheet was saved (or nothing known yet): everything already in it is history.
+    const baseline = (await getSetting(S.TASK_BASELINE_PENDING)) === '1' || !last;
+    if (baseline) {
+      await setSetting(S.TASK_LAST_ROW, String(maxRow));
+      await setSetting(S.TASK_BASELINE_PENDING, '');
+      const still = new Set<string>();
+      for (const k of existing.keys()) if (!still.has(k)) await q(`update psm_tracker.tasks set present = false where task_key = $1 and present = true`, [k]);
+      await setSetting(S.TASK_SHEET_MODIFIED, modified);
+      await setSetting(S.TASK_LAST_READ, now);
+      await setSetting(S.TASK_LAST_ERROR, '');
+      return out;
+    }
+    if (maxRow < last) last = maxRow; // rows were deleted from the bottom: new rows reuse those numbers
     const present: string[] = [];
     for (const t of parsed.tasks) {
       const v = t.values;
+      let prev = existing.get(t.key);
+      const isNew = t.row > last;
+      if (!isNew && (!prev || prev.ignored)) continue; // old history row: never a task, whatever happens to it later
+      // A row below the last-seen row that reuses the number of a task whose company is different: that row was
+      // deleted and another request added in its place — replace the old task (its history stays in the audit log).
+      if (prev && isNew && prev.company_name && v.company && prev.company_name.toLowerCase() !== v.company.toLowerCase()) {
+        await q(`delete from psm_tracker.tasks where task_key = $1`, [t.key]);
+        existing.delete(t.key);
+        prev = undefined;
+      }
       const email = match(v.psm);
       if (v.psm && !email) out.unmatched.push(`${v.company || v.jobId}: "${v.psm}"`);
-      const prev = existing.get(t.key);
       present.push(t.key);
-      if (prev?.ignored && !baseline) continue; // old row from the starting point: never a task, whatever happens to it later
+      // Rows were inserted/moved/sorted above: this row number now shows another company — don't mix them up.
+      if (prev && prev.company_name && v.company && prev.company_name.toLowerCase() !== v.company.toLowerCase()) {
+        out.warnings.push(`Row ${t.row} now shows "${v.company}" but was "${prev.company_name}" — rows were moved; not updated.`);
+        continue;
+      }
       const row = {
         job_id: v.jobId, sheet_row: t.row, present: true, listed_date: v.listedDate, product: v.product, company_name: v.company,
         pc: v.pc, crm: v.crm, tech_stack: v.tech, hubspot_link: v.hubspot, remarks: v.remarks, internal_sheet: v.internal, jd: v.jd,
@@ -226,7 +249,6 @@ export async function syncTasks(src: SheetSource = sheetSource(), force = false)
         assigned_psm: v.psm, psm_email: email, sheet_input: v.input, sheet_output: v.output, sheet_logic: v.logic,
         sheet_delivered: v.delivered, other_json: JSON.stringify(t.other), updated_at: now,
       };
-      if (baseline) (row as Record<string, unknown>).ignored = true;
       const cols = Object.keys(row);
       if (!prev) {
         await q(`insert into psm_tracker.tasks (task_key, first_seen_at, ${cols.join(', ')}) values ($1, $2, ${cols.map((_, i) => '$' + (i + 3)).join(', ')})
@@ -235,19 +257,17 @@ export async function syncTasks(src: SheetSource = sheetSource(), force = false)
       } else {
         await q(`update psm_tracker.tasks set ${cols.map((c, i) => `${c} = $${i + 2}`).join(', ')} where task_key = $1`, [t.key, ...Object.values(row)]);
       }
-      if (baseline) { if (!prev) out.added--; continue; } // starting point: no notification
-      // Notify the picked PSM once — new task, or re-assigned to someone else. Already-delivered rows never notify,
-      // and on the very first read only rows that are still open notify (no flood from history).
-      const delivered = !!(v.delivered || (firstRead && v.output));
+      // Notify the picked PSM once — new task, or re-assigned to someone else. Already-delivered rows never notify.
+      const delivered = !!v.delivered;
       if (email && !delivered && (!prev || prev.psm_email !== email)) {
-        if (await notifyTask(t.key, email, v, now)) out.notified++;
+        if (await notifyTask(t.key, email, v, now, prev ? String(prev.first_seen_at) : now)) out.notified++;
       }
     }
     const still = new Set(present);
     for (const k of existing.keys()) {
       if (!still.has(k)) await q(`update psm_tracker.tasks set present = false where task_key = $1 and present = true`, [k]);
     }
-    if (baseline) await setSetting(S.TASK_BASELINE_PENDING, '');
+    await setSetting(S.TASK_LAST_ROW, String(Math.max(last, maxRow)));
     await setSetting(S.TASK_SHEET_MODIFIED, modified);
     await setSetting(S.TASK_LAST_READ, now);
     await setSetting(S.TASK_LAST_ERROR, '');
@@ -259,8 +279,9 @@ export async function syncTasks(src: SheetSource = sheetSource(), force = false)
   return out;
 }
 
-async function notifyTask(key: string, email: string, v: Record<TaskField, string>, now: string): Promise<boolean> {
-  const eventId = `TASK:${key}:${email}`;
+/** event id = TASK:<row key>@<when the task was created>:<email> — a row number reused later by another request notifies again. */
+async function notifyTask(key: string, email: string, v: Record<TaskField, string>, now: string, born: string): Promise<boolean> {
+  const eventId = `TASK:${key}@${born.replace(/\D/g, '')}:${email}`;
   const id = 'TN-' + crypto.createHash('sha1').update(eventId).digest('hex').slice(0, 14);
   const message = `New shortlisting task: ${v.company || v.jobId}${v.tech ? ' — ' + v.tech : ''}${v.deadline ? ' · deadline ' + v.deadline : ''}`;
   const r = await q(
@@ -405,9 +426,17 @@ export async function writeTask(key: string, src: SheetSource = sheetSource()): 
   if (!w) return fail(NO_WRITER, true);
   try {
     const tab = await resolveTab(w, id, tabSetting);
-    const parsed = parseTaskSheet(await w.values(id, tab)); // fresh read by the writer: find the row by Job ID right now
-    const row = parsed.tasks.find((x) => x.key === key);
-    if (!row) return fail(`This company's row (Job ID ${t.job_id || '—'}) is no longer in the sheet.`, false);
+    const parsed = parseTaskSheet(await w.values(id, tab)); // fresh read by the writer: find the row right now
+    const low = (x: unknown) => cellText(x).toLowerCase();
+    const same = (x: ParsedTask) => low(x.values.company) === low(t.company_name) && low(x.values.jobId) === low(t.job_id);
+    let row: ParsedTask | undefined = parsed.tasks.find((x) => x.key === key);
+    if (row && !same(row)) row = undefined; // the row number now holds another company (rows were moved)
+    if (!row) { // look for the same request elsewhere: same company + Job ID + assigned time (+ listed date)
+      const c = parsed.tasks.filter((x) => same(x) && cellText(x.values.assignedAt) === cellText(t.assigned_at));
+      const exact = c.filter((x) => cellText(x.values.listedDate) === cellText(t.listed_date));
+      row = exact.length === 1 ? exact[0] : c.length === 1 ? c[0] : undefined;
+    }
+    if (!row) return fail(`This company's row (${t.company_name || t.job_id || 'unknown'}, assigned ${t.assigned_at || '—'}) is no longer in the sheet, or the rows were moved so it can't be told apart.`, false);
     const missing = WRITE_FIELDS.filter((f) => parsed.cols[f] === undefined);
     if (missing.length) return fail(`The sheet has no column for: ${missing.join(', ')}.`, false);
     const sub: Record<string, string> = { input: t.sub_input, output: t.sub_output, logic: t.sub_logic, delivered: t.sub_delivered };

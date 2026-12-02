@@ -23,6 +23,7 @@ export const S = {
   TASK_LAST_ERROR: 'task_last_error',
   GOOGLE_WRITER: 'google_writer',
   TASK_BASELINE_PENDING: 'task_baseline_pending',
+  TASK_LAST_ROW: 'task_last_row',
 } as const;
 
 export async function getSetting(key: string, db: Q = { query: q } as Q): Promise<string> {

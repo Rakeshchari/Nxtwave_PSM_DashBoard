@@ -33,18 +33,20 @@ function row(job: string, company: string, psm: string, extra: Partial<Record<st
 
 async function setup(rows: string[][]) {
   const w = await world();
-  await w.sql(`insert into psm_tracker.settings (key, value) values ('task_sheet_id', $1)`, [TASKS]);
+  // the header is row 1: every row below it counts as a new request
+  await w.sql(`insert into psm_tracker.settings (key, value) values ('task_sheet_id', $1), ('task_last_row', '1')`, [TASKS]);
   w.src.add(TASKS, [{ title: 'Sheet1', values: [HEADER, ...rows] }]);
   return w;
 }
 const taskNotes = (w: any, email: string) =>
-  w.sql(`select company_name, message from psm_tracker.notifications where type = 'TASK_ASSIGNED' and psm_email = $1 order by company_name`, [email]);
+  w.sql(`select company_name, message from psm_tracker.notifications where type = 'TASK_ASSIGNED' and psm_email = $1 order by company_name, id`, [email]);
+const K = (rowNumber: number) => encodeURIComponent('N:' + rowNumber);
 
 test('parse: the real header, focus fields and the other columns', () => {
   const p = parseTaskSheet([HEADER, row('job-1', 'ABC', 'PSM 1'), HEADER.map(() => '')]);
   assert.equal(p.tasks.length, 1);
   const t = p.tasks[0];
-  assert.equal(t.key, 'J:job-1');
+  assert.equal(t.key, 'N:2');
   assert.equal(t.row, 2);
   assert.equal(t.values.company, 'ABC');
   assert.equal(t.values.remarks, 'Share IIT/NIT profiles');
@@ -55,6 +57,9 @@ test('parse: the real header, focus fields and the other columns', () => {
   assert.deepEqual(p.warnings, []);
   assert.equal(p.cols.input, COL('Input (Unique Applications)'));
   assert.equal(p.cols.delivered, COL('Task Delivered Date & Time'));
+  // the same company / Job ID on two rows = two requests
+  const two = parseTaskSheet([HEADER, row('job-1', 'ABC', 'PSM 1'), row('job-1', 'ABC', 'PSM 1', { 'Date': '2 Dec 2026' })]);
+  assert.deepEqual(two.tasks.map((x) => x.key), ['N:2', 'N:3']);
 });
 
 test('dates and status: US dates from the sheet, ISO, "30 Nov 2026", date-only = end of day', () => {
@@ -81,7 +86,7 @@ test('safeCell: typed text can never become a formula', () => {
   assert.equal(safeCell('Python, FastAPI'), 'Python, FastAPI');
 });
 
-test('new row → the picked PSM is notified once; re-checks, sorting and inserted rows never duplicate', async () => {
+test('a new row at the bottom notifies its PSM once; a company that comes again on a NEW row (same Job ID) notifies again', async () => {
   const w = await setup([row('job-1', 'ABC', 'PSM 1')]);
   await runSync({ mode: 'quick' });
   const n1 = await taskNotes(w, 'psm1@example.com');
@@ -91,12 +96,31 @@ test('new row → the picked PSM is notified once; re-checks, sorting and insert
 
   await runSync({ mode: 'quick' });
   await runSync({ mode: 'full' });
-  // ISE inserts a new company ABOVE and re-sorts
-  w.at(10); w.edit(TASKS, 'Sheet1', [HEADER, row('job-2', 'XYZ', 'PSM 2'), row('job-1', 'ABC', 'PSM 1')]);
+  assert.equal((await taskNotes(w, 'psm1@example.com')).length, 1, 're-checks never duplicate');
+
+  // ISE appends two rows: a new company for PSM 2, and ABC again (same Job ID) for PSM 3
+  w.at(10);
+  w.edit(TASKS, 'Sheet1', [HEADER, row('job-1', 'ABC', 'PSM 1'), row('job-2', 'XYZ', 'PSM 2'),
+    row('job-1', 'ABC', 'PSM 3', { 'Date': '2 Dec 2026', 'Assigned Date & Time': '12/2/2026', 'Expected Deadline (Timeline)': '12/3/2026 13:00:00' })]);
   await runSync({ mode: 'quick' });
-  assert.equal((await taskNotes(w, 'psm1@example.com')).length, 1, 'no duplicate for ABC');
   assert.deepEqual((await taskNotes(w, 'psm2@example.com')).map((n: any) => n.company_name), ['XYZ']);
-  assert.equal((await w.sql(`select count(*)::int as n from psm_tracker.tasks`))[0].n, 2);
+  const again = await taskNotes(w, 'psm3@example.com');
+  assert.equal(again.length, 1, 'the repeat request notifies the PSM picked on the new row');
+  assert.match(again[0].message, /ABC.*deadline 12\/3\/2026 13:00:00/);
+  assert.equal((await taskNotes(w, 'psm1@example.com')).length, 1, 'the old row does not notify again');
+  assert.equal((await w.sql(`select count(*)::int as n from psm_tracker.tasks`))[0].n, 3);
+});
+
+test('the PSM is picked after the row appears: notified when the dropdown is filled, once', async () => {
+  const w = await setup([]);
+  w.at(1); w.edit(TASKS, 'Sheet1', [HEADER, row('job-5', 'LateCo', '')]);
+  await runSync({ mode: 'quick' });
+  assert.equal((await w.sql(`select count(*)::int as n from psm_tracker.notifications where type = 'TASK_ASSIGNED'`))[0].n, 0);
+  w.at(2); w.edit(TASKS, 'Sheet1', [HEADER, row('job-5', 'LateCo', 'PSM 2')]);
+  await runSync({ mode: 'quick' });
+  assert.deepEqual((await taskNotes(w, 'psm2@example.com')).map((n: any) => n.company_name), ['LateCo']);
+  w.at(3); await runSync({ mode: 'full' });
+  assert.equal((await taskNotes(w, 'psm2@example.com')).length, 1);
 });
 
 test('re-assigning in the dropdown notifies the new PSM once; the PSM sees only their own tasks', async () => {
@@ -112,28 +136,25 @@ test('re-assigning in the dropdown notifies the new PSM once; the PSM sees only 
   assert.deepEqual((mine.body as any).tasks.map((t: any) => t.company), ['ABC']);
   const theirs = await w.api('psm1@example.com', 'GET', 'tasks');
   assert.deepEqual((theirs.body as any).tasks, [], 'PSM 1 no longer sees it');
-  const peek = await w.api('psm1@example.com', 'GET', 'tasks/' + encodeURIComponent('J:job-1'));
-  assert.equal(peek.status, 404, 'another PSM\'s task looks like a missing one');
-  const all = await w.api('admin@example.com', 'GET', 'tasks');
-  assert.equal((all.body as any).tasks.length, 1);
+  assert.equal((await w.api('psm1@example.com', 'GET', 'tasks/' + K(2))).status, 404, "another PSM's task looks like a missing one");
+  assert.equal(((await w.api('admin@example.com', 'GET', 'tasks')).body as any).tasks.length, 1);
   // the notification opens the task
   const dash = await w.api('psm2@example.com', 'GET', 'dashboard');
   const note = (dash.body as any).notifications.find((n: any) => n.type === 'TASK_ASSIGNED');
-  assert.equal(note.taskKey, 'J:job-1');
+  assert.equal(note.taskKey, 'N:2');
   assert.equal((dash.body as any).tasks.open, 1);
 });
 
-test('first read: rows already delivered do not notify; unknown dropdown names wait for the user to be added', async () => {
+test('already-delivered rows do not notify; unknown dropdown names wait for the user to be added', async () => {
   const w = await setup([
     row('old-1', 'Delivered Co', 'PSM 1', { 'Task Delivered Date & Time': '11/20/2026 10:00:00', 'Output (Shortlisted)': '5' }),
     row('job-9', 'NewCo', 'Gaurav'),
   ]);
   await runSync({ mode: 'quick' });
-  assert.equal((await taskNotes(w, 'psm1@example.com')).length, 0, 'history does not flood');
+  assert.equal((await taskNotes(w, 'psm1@example.com')).length, 0);
   const dash = await w.api('admin@example.com', 'GET', 'dashboard');
   assert.deepEqual((dash.body as any).admin.taskIssues, [{ company: 'NewCo', psm: 'Gaurav' }]);
 
-  // admin adds Gaurav — the sheet itself did not change, the next check still matches and notifies
   const add = await w.api('admin@example.com', 'POST', 'admin/users', { email: 'gaurav@example.com', name: 'Gaurav', role: 'PSM' });
   assert.equal(add.status, 200);
   await runSync({ mode: 'quick' });
@@ -142,14 +163,12 @@ test('first read: rows already delivered do not notify; unknown dropdown names w
   assert.equal((await taskNotes(w, 'gaurav@example.com')).length, 1);
 });
 
-test('submit → exactly the 4 PSM cells are written to the row found by Job ID (even after the sheet was re-sorted)', async () => {
-  const w = await setup([row('job-1', 'ABC', 'PSM 1'), row('job-2', 'XYZ', 'PSM 2')]);
+test('submit → exactly the 4 PSM cells are written to THAT row (a repeat company on another row is untouched)', async () => {
+  const w = await setup([row('job-1', 'ABC', 'PSM 1'), row('job-1', 'ABC', 'PSM 1', { 'Date': '2 Dec 2026', 'Assigned Date & Time': '12/2/2026' })]);
   await runSync({ mode: 'quick' });
-  // ISE re-sorts: ABC moves from row 2 to row 3
-  w.at(5); w.edit(TASKS, 'Sheet1', [HEADER, row('job-2', 'XYZ', 'PSM 2'), row('job-1', 'ABC', 'PSM 1')]);
   const before = JSON.parse(JSON.stringify((w.src as any).files.get(TASKS).tabs[0].values));
 
-  const r = await w.api('psm1@example.com', 'POST', 'tasks/' + encodeURIComponent('J:job-1') + '/submit',
+  const r = await w.api('psm1@example.com', 'POST', 'tasks/' + K(3) + '/submit',
     { input: '180', output: '6', logic: '=python + fastapi first, then mysql', delivered: '2026-11-26T15:30' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const task = (r.body as any).task;
@@ -161,40 +180,49 @@ test('submit → exactly the 4 PSM cells are written to the row found by Job ID 
   assert.equal(after[2][COL('Output (Shortlisted)')], '6');
   assert.equal(after[2][COL('Shortlisting Logic / Waterfall')], "'=python + fastapi first, then mysql");
   assert.equal(after[2][COL('Task Delivered Date & Time')], '2026-11-26 15:30:00');
-  // nothing else changed: other row, formulas, ISE columns
   const changed: string[] = [];
-  after.forEach((r: string[], i: number) => r.forEach((v, j) => { if ((before[i]?.[j] ?? '') !== v) changed.push(`${i + 1}:${HEADER[j]}`); }));
+  after.forEach((rw: string[], i: number) => rw.forEach((v, j) => { if ((before[i]?.[j] ?? '') !== v) changed.push(`${i + 1}:${HEADER[j]}`); }));
   assert.deepEqual(changed.sort(), ['3:Input (Unique Applications)', '3:Output (Shortlisted)', '3:Shortlisting Logic / Waterfall', '3:Task Delivered Date & Time']);
   assert.equal(w.src.writes.length, 1);
 
-  // edit later: change the output, update again
-  const r2 = await w.api('psm1@example.com', 'POST', 'tasks/' + encodeURIComponent('J:job-1') + '/submit', { input: '180', output: '8', logic: 'python', delivered: '2026-11-26T16:00' });
+  // edit later, update again
+  const r2 = await w.api('psm1@example.com', 'POST', 'tasks/' + K(3) + '/submit', { input: '180', output: '8', logic: 'python', delivered: '2026-11-26T16:00' });
   assert.equal((r2.body as any).task.write.status, 'WRITTEN');
   assert.equal(after[2][COL('Output (Shortlisted)')], '8');
-  const audit = (r2.body as any).audit.map((a: any) => a.action);
-  assert.deepEqual(audit, ['WRITTEN', 'SUBMIT', 'WRITTEN', 'SUBMIT']);
+  assert.deepEqual((r2.body as any).audit.map((a: any) => a.action), ['WRITTEN', 'SUBMIT', 'WRITTEN', 'SUBMIT']);
 
-  // another PSM cannot submit it; an admin can
-  const other = await w.api('psm2@example.com', 'POST', 'tasks/' + encodeURIComponent('J:job-1') + '/submit', { input: '1' });
-  assert.equal(other.status, 404);
-  const adm = await w.api('admin@example.com', 'POST', 'tasks/' + encodeURIComponent('J:job-1') + '/submit', { input: '181', output: '8', logic: 'python' });
+  assert.equal((await w.api('psm2@example.com', 'POST', 'tasks/' + K(3) + '/submit', { input: '1' })).status, 404);
+  const adm = await w.api('admin@example.com', 'POST', 'tasks/' + K(3) + '/submit', { input: '181', output: '8', logic: 'python' });
   assert.equal((adm.body as any).task.write.status, 'WRITTEN');
-  // empty submission is refused
-  const empty = await w.api('psm1@example.com', 'POST', 'tasks/' + encodeURIComponent('J:job-1') + '/submit', { delivered: '2026-11-26T16:00' });
-  assert.equal(empty.status, 400);
-  // the write did not trigger any new notification
-  assert.equal((await taskNotes(w, 'psm1@example.com')).length, 1);
+  assert.equal((await w.api('psm1@example.com', 'POST', 'tasks/' + K(3) + '/submit', { delivered: '2026-11-26T16:00' })).status, 400, 'empty submission refused');
+  assert.equal((await taskNotes(w, 'psm1@example.com')).length, 2, 'the write did not trigger new notifications');
+});
+
+test('the sheet was re-sorted before the update: the row is found again by company + Job ID + assigned time', async () => {
+  const w = await setup([row('job-1', 'ABC', 'PSM 1'), row('job-2', 'XYZ', 'PSM 2')]);
+  await runSync({ mode: 'quick' });
+  w.at(5); w.edit(TASKS, 'Sheet1', [HEADER, row('job-2', 'XYZ', 'PSM 2'), row('job-1', 'ABC', 'PSM 1')]); // ABC moved from row 2 to row 3
+  const r = await w.api('psm1@example.com', 'POST', 'tasks/' + K(2) + '/submit', { input: '50', output: '5', logic: 'python' });
+  assert.equal((r.body as any).task.write.status, 'WRITTEN');
+  const after = (w.src as any).files.get(TASKS).tabs[0].values;
+  assert.equal(after[2][COL('Input (Unique Applications)')], '50', 'written to ABC, now on row 3');
+  assert.equal(after[1][COL('Input (Unique Applications)')] ?? '', '', 'XYZ untouched');
+  assert.equal((r.body as any).task.row, 3);
+  // and the re-sorted sheet never overwrites ABC's task with XYZ's details
+  await runSync({ mode: 'quick' });
+  const list = await w.api('admin@example.com', 'GET', 'tasks');
+  assert.deepEqual((list.body as any).tasks.map((t: any) => t.company).sort(), ['ABC', 'XYZ']);
 });
 
 test('no write access yet → kept as PENDING, shown, and written automatically once access exists', async () => {
   const w = await setup([row('job-1', 'ABC', 'PSM 1')]);
   await runSync({ mode: 'quick' });
   w.src.readOnly.add(TASKS); // service account is only a Viewer
-  const r = await w.api('psm1@example.com', 'POST', 'tasks/' + encodeURIComponent('J:job-1') + '/submit', { input: '180', output: '6', logic: 'python' });
+  const r = await w.api('psm1@example.com', 'POST', 'tasks/' + K(2) + '/submit', { input: '180', output: '6', logic: 'python' });
   const t = (r.body as any).task;
   assert.equal(t.write.status, 'PENDING');
   assert.match(t.write.error, /Editor access/);
-  assert.equal(t.status, 'DELIVERED', 'the PSM\'s delivery counts even before the sheet is written');
+  assert.equal(t.status, 'DELIVERED', "the PSM's delivery counts even before the sheet is written");
   await runSync({ mode: 'quick' });
   assert.equal((await w.sql(`select write_status from psm_tracker.tasks`))[0].write_status, 'PENDING');
 
@@ -205,9 +233,8 @@ test('no write access yet → kept as PENDING, shown, and written automatically 
   const [row2] = (w.src as any).files.get(TASKS).tabs[0].values.slice(1);
   assert.equal(row2[COL('Input (Unique Applications)')], '180');
   assert.equal((await w.sql(`select write_status from psm_tracker.tasks`))[0].write_status, 'WRITTEN');
-  // read-only sources (link mode) say so plainly
   w.src.canWrite = false;
-  const r3 = await w.api('psm1@example.com', 'POST', 'tasks/' + encodeURIComponent('J:job-1') + '/submit', { input: '190', output: '6', logic: 'python' });
+  const r3 = await w.api('psm1@example.com', 'POST', 'tasks/' + K(2) + '/submit', { input: '190', output: '6', logic: 'python' });
   assert.match((r3.body as any).task.write.error, /Waiting for sheet access/);
 });
 
@@ -215,12 +242,11 @@ test('row deleted from the sheet before the write → FAILED with a clear reason
   const w = await setup([row('job-1', 'ABC', 'PSM 1'), row('job-2', 'XYZ', 'PSM 1')]);
   await runSync({ mode: 'quick' });
   w.at(5); w.edit(TASKS, 'Sheet1', [HEADER, row('job-2', 'XYZ', 'PSM 1')]);
-  const r = await w.api('psm1@example.com', 'POST', 'tasks/' + encodeURIComponent('J:job-1') + '/submit', { input: '1', output: '1', logic: 'x' });
+  const r = await w.api('psm1@example.com', 'POST', 'tasks/' + K(2) + '/submit', { input: '1', output: '1', logic: 'x' });
   assert.equal((r.body as any).task.write.status, 'FAILED');
   assert.match((r.body as any).task.write.error, /no longer in the sheet/);
-  await runSync({ mode: 'quick' });
-  const list = await w.api('psm1@example.com', 'GET', 'tasks');
-  assert.deepEqual((list.body as any).tasks.map((t: any) => t.company), ['XYZ']);
+  const sync = await runSync({ mode: 'quick' });
+  assert.ok(sync.tasks?.warnings.some((x) => /rows were moved/.test(x)), 'moved rows are reported, never mixed up');
 });
 
 test('settings: admins set the task sheet; a missing header is reported, not crashed on', async () => {
@@ -235,7 +261,7 @@ test('settings: admins set the task sheet; a missing header is reported, not cra
   assert.equal(psm.status, 403);
 });
 
-test('connecting the real task sheet: rows already in it are ignored; only rows added afterwards become tasks', async () => {
+test('connecting the real task sheet: everything already in it is history; only rows added at the bottom afterwards count', async () => {
   const w = await setup([row('demo-1', 'Old Demo Co', 'PSM 1')]);
   await runSync({ mode: 'quick' });
   assert.equal((await taskNotes(w, 'psm1@example.com')).length, 1);
@@ -245,6 +271,7 @@ test('connecting the real task sheet: rows already in it are ignored; only rows 
   w.src.add(REAL, [{ title: 'Sheet1', values: [HEADER, row('old-1', 'Existing One', 'PSM 1'), row('old-2', 'Existing Two', 'PSM 2')] }]);
   const save = await w.api('admin@example.com', 'PUT', 'admin/settings', { taskSheet: REAL, taskTab: '' });
   assert.equal(save.status, 200);
+  assert.equal((await w.sql(`select value from psm_tracker.settings where key = 'task_last_row'`))[0].value, '3');
 
   await runSync({ mode: 'full' });
   const visible = async (email: string) => ((await w.api(email, 'GET', 'tasks')).body as any).tasks.map((t: any) => t.company);
@@ -252,18 +279,33 @@ test('connecting the real task sheet: rows already in it are ignored; only rows 
   assert.deepEqual(await visible('admin@example.com'), []);
   assert.equal((await taskNotes(w, 'psm2@example.com')).length, 0, 'no notification for history');
   assert.equal((await taskNotes(w, 'psm1@example.com')).length, 1, 'only the earlier demo notification remains');
-  assert.equal((await w.api('psm1@example.com', 'GET', 'tasks/' + encodeURIComponent('J:old-1'))).status, 404);
 
-  // an ISE edits an old row and adds a brand-new company
+  // an ISE edits an old row, then appends a repeat of "Existing One" (same Job ID) for PSM 1 and a brand-new company
   w.at(10);
-  w.edit(REAL, 'Sheet1', [HEADER, row('old-1', 'Existing One', 'PSM 2'), row('old-2', 'Existing Two', 'PSM 2'), row('new-1', 'Fresh Co', 'PSM 1')]);
+  w.edit(REAL, 'Sheet1', [HEADER, row('old-1', 'Existing One', 'PSM 2'), row('old-2', 'Existing Two', 'PSM 2'),
+    row('old-1', 'Existing One', 'PSM 1', { 'Date': '2 Dec 2026' })]);
   await runSync({ mode: 'quick' });
-  assert.deepEqual(await visible('psm1@example.com'), ['Fresh Co']);
-  assert.deepEqual(await visible('psm2@example.com'), [], 'edited old row stays ignored');
+  assert.deepEqual(await visible('psm1@example.com'), ['Existing One'], 'the repeat request on the new row is a task');
+  assert.deepEqual(await visible('psm2@example.com'), [], 'the edited old row stays history');
   assert.equal((await taskNotes(w, 'psm1@example.com')).length, 2);
   assert.equal((await taskNotes(w, 'psm2@example.com')).length, 0);
-  const dash = await w.api('admin@example.com', 'GET', 'dashboard');
-  assert.equal((dash.body as any).tasks.total, 1);
+
+  w.at(20);
+  w.edit(REAL, 'Sheet1', [HEADER, row('old-1', 'Existing One', 'PSM 2'), row('old-2', 'Existing Two', 'PSM 2'),
+    row('old-1', 'Existing One', 'PSM 1', { 'Date': '2 Dec 2026' }), row('new-1', 'Fresh Co', 'PSM 3')]);
+  await runSync({ mode: 'quick' });
+  assert.deepEqual((await taskNotes(w, 'psm3@example.com')).map((n: any) => n.company_name), ['Fresh Co']);
+  assert.equal(((await w.api('admin@example.com', 'GET', 'dashboard')).body as any).tasks.total, 2);
+});
+
+test('rows deleted from the bottom: a row added later on the same row number is still new', async () => {
+  const w = await setup([row('a-1', 'AlphaCo', 'PSM 1'), row('b-1', 'BetaCo', 'PSM 2')]);
+  await runSync({ mode: 'quick' });
+  w.at(5); w.edit(TASKS, 'Sheet1', [HEADER, row('a-1', 'AlphaCo', 'PSM 1')]); // BetaCo row deleted
+  await runSync({ mode: 'quick' });
+  w.at(10); w.edit(TASKS, 'Sheet1', [HEADER, row('a-1', 'AlphaCo', 'PSM 1'), row('c-1', 'GammaCo', 'PSM 3')]);
+  await runSync({ mode: 'quick' });
+  assert.deepEqual((await taskNotes(w, 'psm3@example.com')).map((n: any) => n.company_name), ['GammaCo']);
 });
 
 test('aliases: "Faraz" in the sheet reaches the PSM named Faraaz; an alias can never belong to two people', async () => {
