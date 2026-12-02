@@ -7,13 +7,13 @@ import { Empty, Modal, Pill, useToast } from './ui';
 export function Users({ me }: { me: { email: string } }) {
   const toast = useToast();
   const [users, setUsers] = useState<any[] | null>(null);
-  const [form, setForm] = useState({ email: '', name: '', role: 'PSM' });
+  const [form, setForm] = useState({ email: '', name: '', aliases: '', role: 'PSM' });
   const load = useCallback(() => { api('GET', 'admin/users').then((r) => setUsers(r.users)).catch((e) => toast(e.message, true)); }, [toast]);
   useEffect(() => { load(); }, [load]);
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
-    try { await api('POST', 'admin/users', form); toast(`${form.email} can now sign in`); setForm({ email: '', name: '', role: 'PSM' }); load(); }
+    try { await api('POST', 'admin/users', form); toast(`${form.email} can now sign in`); setForm({ email: '', name: '', aliases: '', role: 'PSM' }); load(); }
     catch (err: any) { toast(err.message, true); }
   }
   async function patch(u: any, body: any, msg: string) {
@@ -28,6 +28,7 @@ export function Users({ me }: { me: { email: string } }) {
         <form className="form-grid" onSubmit={add}>
           <label className="field">Work email (their Google account)<input type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
           <label className="field">Name (as in the mentor sheet)<input type="text" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+          <label className="field">Also known as (optional)<input type="text" value={form.aliases} placeholder="e.g. Faraz — other spellings in the sheets" onChange={(e) => setForm({ ...form, aliases: e.target.value })} /></label>
           <label className="field">Role<select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}><option value="PSM">PSM</option><option value="ADMIN">Admin</option></select></label>
           <div><button className="btn">Add user</button></div>
         </form>
@@ -36,10 +37,16 @@ export function Users({ me }: { me: { email: string } }) {
       <h2>Users</h2>
       {!users ? <Empty>Loading…</Empty> : (
         <div className="panel table-wrap"><table>
-          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Pool</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>Name</th><th>Also known as</th><th>Email</th><th>Role</th><th>Pool</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead>
           <tbody>{users.map((u) => (
             <tr key={u.email} className={u.active ? '' : 'off'}>
-              <td><b>{u.name}</b></td><td>{u.email}</td><td><Pill label={u.role === 'ADMIN' ? 'Admin' : 'PSM'} kind={u.role} /></td>
+              <td><b>{u.name}</b></td>
+              <td className="small">{u.aliases?.length ? u.aliases.join(', ') : <span className="muted">—</span>}{' '}
+                <button className="link small" onClick={() => {
+                  const v = window.prompt(`Other spellings of "${u.name}" used in the sheets (comma-separated, blank = none):`, (u.aliases ?? []).join(', '));
+                  if (v !== null) patch(u, { aliases: v }, 'Names saved');
+                }}>{u.aliases?.length ? 'edit' : 'add'}</button></td>
+              <td>{u.email}</td><td><Pill label={u.role === 'ADMIN' ? 'Admin' : 'PSM'} kind={u.role} /></td>
               <td className="num">{u.poolSize}</td><td className="small">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : 'never'}</td>
               <td>{u.active ? <Pill label="Active" kind="on" /> : <Pill label="No access" />}</td>
               <td style={{ whiteSpace: 'nowrap' }}>{u.email !== me.email && (<>

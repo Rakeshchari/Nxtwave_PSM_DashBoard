@@ -182,8 +182,8 @@ export async function syncTasks(src: SheetSource = sheetSource(), force = false)
   if (!id) return out;
   try {
     // Re-read when the sheet changed OR the user list changed (a newly added PSM may match a dropdown name).
-    const userRows = (await q(`select email, name from psm_tracker.users where active = true order by email`)).rows;
-    const usersKey = crypto.createHash('sha1').update(userRows.map((u) => `${u.email}=${cellText(u.name).toLowerCase()}`).join(',')).digest('hex').slice(0, 12);
+    const userRows = (await q(`select email, name, aliases from psm_tracker.users where active = true order by email`)).rows;
+    const usersKey = crypto.createHash('sha1').update(userRows.map((u) => `${u.email}=${cellText(u.name).toLowerCase()}|${cellText(u.aliases).toLowerCase()}`).join(',')).digest('hex').slice(0, 12);
     const modified = (await src.modifiedAt(id)) + '|' + usersKey;
     const pending = (await q(`select count(*)::int as n from psm_tracker.tasks where write_status = 'PENDING'`)).rows[0].n;
     if (pending && (await resolveWriter(src))) out.writes = await retryPendingWrites(src);
@@ -197,7 +197,10 @@ export async function syncTasks(src: SheetSource = sheetSource(), force = false)
     const now = formatTimestamp();
 
     const byName = new Map<string, string>(), byEmail = new Set<string>();
-    userRows.forEach((u) => { byEmail.add(u.email); byName.set(cellText(u.name).toLowerCase(), u.email); });
+    userRows.forEach((u) => {
+      byEmail.add(u.email); byName.set(cellText(u.name).toLowerCase(), u.email);
+      String(u.aliases ?? '').split(/[,;\n]/).map((a) => a.trim().toLowerCase()).filter(Boolean).forEach((a) => { if (!byName.has(a)) byName.set(a, u.email); });
+    });
     const match = (name: string) => {
       const n = cellText(name).toLowerCase();
       if (!n) return null;

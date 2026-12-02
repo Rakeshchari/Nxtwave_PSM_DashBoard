@@ -265,3 +265,45 @@ test('connecting the real task sheet: rows already in it are ignored; only rows 
   const dash = await w.api('admin@example.com', 'GET', 'dashboard');
   assert.equal((dash.body as any).tasks.total, 1);
 });
+
+test('aliases: "Faraz" in the sheet reaches the PSM named Faraaz; an alias can never belong to two people', async () => {
+  const w = await setup([]);
+  const add = await w.api('admin@example.com', 'POST', 'admin/users', { email: 'faraaz@example.com', name: 'Faraaz', aliases: 'Faraz, Farhaz', role: 'PSM' });
+  assert.equal(add.status, 200, JSON.stringify(add.body));
+  assert.deepEqual((add.body as any).user.aliases, ['Faraz', 'Farhaz']);
+  // an alias (or name) that already belongs to someone else is refused
+  const clash = await w.api('admin@example.com', 'POST', 'admin/users', { email: 'other@example.com', name: 'Faraz', role: 'PSM' });
+  assert.equal(clash.status, 409);
+  assert.match((clash.body as any).error, /already belongs to Faraaz/);
+  const clash2 = await w.api('admin@example.com', 'PATCH', 'admin/users/psm1%40example.com', { aliases: 'faraaz' });
+  assert.equal(clash2.status, 409);
+
+  w.at(1);
+  w.edit(TASKS, 'Sheet1', [HEADER, row('f-1', 'Co One', 'Faraz'), row('f-2', 'Co Two', 'Faraaz'), row('f-3', 'Co Three', 'Farazz')]);
+  await runSync({ mode: 'quick' });
+  assert.deepEqual((await taskNotes(w, 'faraaz@example.com')).map((n: any) => n.company_name), ['Co One', 'Co Two']);
+  const dash = await w.api('admin@example.com', 'GET', 'dashboard');
+  assert.deepEqual((dash.body as any).admin.taskIssues, [{ company: 'Co Three', psm: 'Farazz' }], 'a typo is never guessed');
+
+  // changing aliases later is picked up by the next check even though the sheet did not change
+  await w.api('admin@example.com', 'PATCH', 'admin/users/faraaz%40example.com', { aliases: 'Faraz, Farazz' });
+  w.at(2);
+  await runSync({ mode: 'quick' });
+  assert.equal((await taskNotes(w, 'faraaz@example.com')).length, 3);
+  const users = await w.api('admin@example.com', 'GET', 'admin/users');
+  assert.deepEqual((users.body as any).users.find((u: any) => u.email === 'faraaz@example.com').aliases, ['Faraz', 'Farazz']);
+});
+
+test('aliases also work for the assigned-candidates import (mentor column)', async () => {
+  const w = await world();
+  await w.api('admin@example.com', 'POST', 'admin/users', { email: 'faraaz@example.com', name: 'Faraaz', aliases: 'Faraz', role: 'PSM' });
+  const SHEET = 'alias_assign_sheet_000000000000000000000';
+  w.src.add(SHEET, [{ title: 'PSM wise', values: [['Name', 'Mobile Number', 'Assigned Mentor'], ['A', '9111111111', 'Faraz'], ['B', '9222222222', 'Faraaz'], ['C', '9333333333', 'Nobody']] }]);
+  const prev = await w.api('admin@example.com', 'GET', `admin/import/assignments/preview?link=${SHEET}&tab=PSM%20wise`);
+  assert.deepEqual((prev.body as any).unknownMentors, ['Nobody']);
+  await w.sql(`insert into psm_tracker.settings (key, value) values ('assignment_sheet_id', $1), ('assignment_sheet_tab', 'PSM wise')`, [SHEET]);
+  const r = await w.api('admin@example.com', 'POST', 'admin/import/assignments', {});
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const rows = await w.sql(`select mobile, psm_email from psm_tracker.candidates where mobile in ('9111111111','9222222222','9333333333') order by mobile`);
+  assert.deepEqual(rows.map((x: any) => [x.mobile, x.psm_email]), [['9111111111', 'faraaz@example.com'], ['9222222222', 'faraaz@example.com'], ['9333333333', null]]);
+});

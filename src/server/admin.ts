@@ -3,7 +3,7 @@ import { CONFIG, cellText, formatId, formatTimestamp, parseSheetLink, type Calle
 import { q } from './db';
 import { badRequest, conflict, forbidden, notFound } from './errors';
 import { COMPANY, toDb, insertSql } from './mappers';
-import { importAssignments } from './pool';
+import { importAssignments, matchingUsers } from './pool';
 import { S, getSetting, setSetting } from './settings';
 import { sheetSource } from './sheets';
 import { importFromMainSheet, nextCompanyNumber } from './sync';
@@ -16,35 +16,62 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // ------------------------------------------------------------------ users
 
+/** "Faraz, Farhaan" → ["Faraz", "Farhaan"] (trimmed, no empties, no duplicates, at most 10). */
+export function parseAliases(v: unknown): string[] {
+  const seen = new Set<string>(), out: string[] = [];
+  for (const part of String(v ?? '').split(/[,;\n]/)) {
+    const a = cellText(part).slice(0, 80);
+    if (a && !seen.has(a.toLowerCase())) { seen.add(a.toLowerCase()); out.push(a); }
+  }
+  return out.slice(0, 10);
+}
+
+/** An alias must not be another person's name, alias or email — otherwise a sheet name could mean two people. */
+async function checkAliases(email: string, name: string, aliases: string[]) {
+  const others = (await q(`select email, name, aliases from psm_tracker.users where email <> $1`, [email])).rows;
+  const taken = new Map<string, string>();
+  for (const o of others) {
+    taken.set(String(o.email).toLowerCase(), o.name);
+    taken.set(cellText(o.name).toLowerCase(), o.name);
+    parseAliases(o.aliases).forEach((a) => taken.set(a.toLowerCase(), o.name));
+  }
+  for (const a of [name, ...aliases]) {
+    const owner = taken.get(a.toLowerCase());
+    if (owner) throw conflict(`"${a}" already belongs to ${owner}. Each name or alias can match only one person.`);
+  }
+}
+
 export async function listUsers(caller: Caller) {
   requireAdmin(caller);
-  const r = await q(`select email, name, role, active, created_at, created_by, last_login_at from psm_tracker.users order by active desc, role, name`);
+  const r = await q(`select email, name, aliases, role, active, created_at, created_by, last_login_at from psm_tracker.users order by active desc, role, name`);
   const sizes = await q(`select psm_email, count(*)::int as n from psm_tracker.candidates where active = true and psm_email is not null group by psm_email`);
   const size = new Map(sizes.rows.map((s) => [s.psm_email, s.n]));
   return r.rows.map((u) => ({
-    email: u.email, name: u.name, role: u.role, active: u.active, poolSize: size.get(u.email) ?? 0,
+    email: u.email, name: u.name, aliases: parseAliases(u.aliases), role: u.role, active: u.active, poolSize: size.get(u.email) ?? 0,
     createdBy: u.created_by ?? '', lastLoginAt: u.last_login_at ? new Date(u.last_login_at).toISOString() : '',
   }));
 }
 
-export async function addUser(caller: Caller, input: { email?: string; name?: string; role?: string }) {
+export async function addUser(caller: Caller, input: { email?: string; name?: string; role?: string; aliases?: string }) {
   requireAdmin(caller);
   const email = cellText(input.email).toLowerCase();
   const name = cellText(input.name);
   const role = cellText(input.role).toUpperCase() === 'ADMIN' ? 'ADMIN' : 'PSM';
   if (!EMAIL_RE.test(email)) throw badRequest('Enter a valid email address.');
   if (!name) throw badRequest('Name is required.');
+  const aliases = parseAliases(input.aliases);
   const existing = (await q(`select * from psm_tracker.users where email = $1`, [email])).rows[0];
   if (existing?.active) throw conflict(`${email} already has access.`);
+  await checkAliases(email, name, aliases);
   if (existing) {
-    await q(`update psm_tracker.users set active = true, name = $2, role = $3 where email = $1`, [email, name, role]);
+    await q(`update psm_tracker.users set active = true, name = $2, role = $3, aliases = $4 where email = $1`, [email, name, role, aliases.join(', ')]);
   } else {
-    await q(`insert into psm_tracker.users (email, name, role, active, created_by) values ($1, $2, $3, true, $4)`, [email, name, role, caller.email]);
+    await q(`insert into psm_tracker.users (email, name, aliases, role, active, created_by) values ($1, $2, $3, $4, true, $5)`, [email, name, aliases.join(', '), role, caller.email]);
   }
-  return { email, name, role, active: true };
+  return { email, name, aliases, role, active: true };
 }
 
-export async function updateUser(caller: Caller, email: string, input: { name?: string; role?: string; active?: boolean }) {
+export async function updateUser(caller: Caller, email: string, input: { name?: string; role?: string; active?: boolean; aliases?: string }) {
   requireAdmin(caller);
   const target = (await q(`select * from psm_tracker.users where email = $1`, [email.toLowerCase()])).rows[0];
   if (!target) throw notFound('User not found.');
@@ -52,18 +79,20 @@ export async function updateUser(caller: Caller, email: string, input: { name?: 
     role: input.role !== undefined ? (cellText(input.role).toUpperCase() === 'ADMIN' ? 'ADMIN' : 'PSM') : target.role,
     active: input.active !== undefined ? !!input.active : target.active };
   if (!next.name) throw badRequest('Name cannot be empty.');
+  const aliases = input.aliases !== undefined ? parseAliases(input.aliases) : parseAliases(target.aliases);
+  if (input.aliases !== undefined || input.name !== undefined) await checkAliases(target.email, next.name, aliases);
   if (target.email === caller.email && (!next.active || next.role !== 'ADMIN')) throw badRequest('You cannot remove your own admin access.');
   if (target.role === 'ADMIN' && (next.role !== 'ADMIN' || !next.active)) {
     const admins = (await q(`select count(*)::int as n from psm_tracker.users where role = 'ADMIN' and active = true`)).rows[0].n;
     if (admins <= 1) throw badRequest('There must always be at least one active admin.');
   }
-  await q(`update psm_tracker.users set name = $2, role = $3, active = $4 where email = $1`, [target.email, next.name, next.role, next.active]);
+  await q(`update psm_tracker.users set name = $2, role = $3, active = $4, aliases = $5 where email = $1`, [target.email, next.name, next.role, next.active, aliases.join(', ')]);
   let warning = '';
   if (!next.active) {
     const n = (await q(`select count(*)::int as n from psm_tracker.candidates where psm_email = $1 and active = true`, [target.email])).rows[0].n;
     if (n) warning = `${target.name} still owns ${n} candidate(s). Transfer them to another PSM so someone receives their updates.`;
   }
-  return { email: target.email, ...next, warning };
+  return { email: target.email, ...next, aliases, warning };
 }
 
 // ------------------------------------------------------------------ companies
@@ -207,8 +236,7 @@ export async function previewAssignmentTab(caller: Caller, link: string, tab: st
   let values: any[][];
   try { values = await sheetSource().values(id, tab); } catch (e: any) { throw badRequest(e?.message ?? String(e)); }
   const { planAssignmentImport } = await import('@/core');
-  const users = (await q(`select email, name, role, active from psm_tracker.users`)).rows
-    .map((u) => ({ Email: u.email, Name: u.name, Role: u.role, Active: u.active ? 'TRUE' : 'FALSE' }));
+  const users = await matchingUsers();
   const existing = (await q(`select c.mobile, c.name, c.psm_email, u.name as psm_name from psm_tracker.candidates c left join psm_tracker.users u on u.email = c.psm_email`)).rows
     .map((c, i) => ({ _row: i + 2, Candidate_Name: c.name, Mobile_Number: c.mobile, Assigned_PSM: c.psm_name ?? '', PSM_Email: c.psm_email ?? '' }));
   const firstRow = (values[0] ?? []).map((h) => cellText(h)).filter(Boolean).slice(0, 40);
@@ -243,8 +271,8 @@ export async function previewSheetTab(caller: Caller, kind: string, link: string
     }
     const { parseTaskSheet } = await import('./tasks');
     const p = parseTaskSheet(values);
-    const users = (await q(`select lower(email) as email, lower(name) as name from psm_tracker.users where active = true`)).rows;
-    const known = new Set(users.flatMap((u) => [u.email, u.name]));
+    const users = (await q(`select lower(email) as email, lower(name) as name, aliases from psm_tracker.users where active = true`)).rows;
+    const known = new Set(users.flatMap((u) => [u.email, u.name, ...parseAliases(u.aliases).map((a) => a.toLowerCase())]));
     const unknown = Array.from(new Set(p.tasks.map((t) => t.values.psm).filter((n) => n && !known.has(n.toLowerCase()))));
     return { ok: true, rows, header, summary: `${p.tasks.length} task row(s) found.`, unknownMentors: unknown, warnings: p.warnings.slice(0, 5) };
   } catch (e: any) {

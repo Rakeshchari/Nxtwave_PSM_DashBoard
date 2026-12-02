@@ -228,11 +228,22 @@ export async function candidateAudit(caller: Caller, id: number) {
  * Admin: import the mentor-wise assignment sheet. Adds candidates whose mobile is not in the portal yet;
  * fills the PSM of unassigned ones. NEVER overwrites portal edits or moves an owned candidate.
  */
+/** Users as the import engine wants them; every alias is an extra entry for the same person (same email). */
+export async function matchingUsers() {
+  const rows = (await q(`select email, name, aliases, role, active from psm_tracker.users`)).rows;
+  const out: { Email: string; Name: string; Role: string; Active: string }[] = [];
+  for (const u of rows) {
+    const base = { Email: u.email, Role: u.role, Active: u.active ? 'TRUE' : 'FALSE' };
+    out.push({ ...base, Name: u.name });
+    for (const a of String(u.aliases ?? '').split(/[,;\n]/).map((x) => x.trim()).filter(Boolean)) out.push({ ...base, Name: a });
+  }
+  return out;
+}
+
 export async function importAssignments(caller: Caller, values: any[][], onlyMentor = '') {
   if (!isAdmin(caller)) throw forbidden();
   const { planAssignmentImport } = await import('@/core');
-  const users = (await q(`select email, name, role, active from psm_tracker.users`)).rows
-    .map((u) => ({ Email: u.email, Name: u.name, Role: u.role, Active: u.active ? 'TRUE' : 'FALSE' }));
+  const users = await matchingUsers();
   const existing = (await q(`select c.*, u.name as psm_name from psm_tracker.candidates c left join psm_tracker.users u on u.email = c.psm_email`)).rows
     .map((c, i) => ({ _row: i + 2, _id: c.id, Candidate_Name: c.name, Mobile_Number: c.mobile, Assigned_PSM: c.psm_name ?? '', PSM_Email: c.psm_email ?? '' }));
   const plan = planAssignmentImport(values, existing, users, '', onlyMentor);
