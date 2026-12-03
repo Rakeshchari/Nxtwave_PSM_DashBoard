@@ -6,7 +6,8 @@ import { COMPANY, toDb, insertSql } from './mappers';
 import { importAssignments, matchingUsers } from './pool';
 import { S, getSetting, setSetting } from './settings';
 import { sheetSource } from './sheets';
-import { MONTHS, monthIndex, nextCompanyNumber, syncCompanySheets } from './sync';
+import { MONTHS, monthIndex, monthInWindow, nextCompanyNumber, syncCompanySheets } from './sync';
+import { withAccountFallback } from './fallback-source';
 
 export function requireAdmin(caller: Caller) {
   if (caller.role !== 'ADMIN') throw forbidden('Admins only.');
@@ -107,7 +108,7 @@ const EDITABLE: Record<string, string> = {
 
 export async function listCompanies(caller: Caller) {
   requireAdmin(caller);
-  const r = await q(`select * from psm_tracker.companies order by id`);
+  const r = await q(`select * from psm_tracker.companies order by (created_by = 'main-sheet-import'), id desc`);
   const runs = await q(`select * from psm_tracker.sync_runs order by id desc`);
   const last = new Map<string, Row>();
   runs.rows.forEach((s) => { if (!last.has(s.company_id)) last.set(s.company_id, s); });
@@ -118,7 +119,8 @@ export async function listCompanies(caller: Caller) {
       sourceType: c.source_type, candidateNameColumn: c.candidate_name_column, mobileNumberColumn: c.mobile_number_column,
       emailColumn: c.email_column, userIdColumn: c.user_id_column, stageColumn: c.stage_column, statusColumn: c.status_column,
       stageColumns: c.stage_columns, finalStatusColumn: c.final_status_column, headerRow: c.header_row,
-      sourceTimestampColumn: c.source_timestamp_column, handlingPsm: c.handling_psm, link: c.internal_sheet_link || c.company_sheet_link,
+      sourceTimestampColumn: c.source_timestamp_column, handlingPsm: c.handling_psm, link: c.company_sheet_link || c.internal_sheet_link,
+      legacy: c.created_by === 'main-sheet-import',
       enabled: c.enabled, autoSetup: c.auto_setup, lastCheckedAt: c.last_checked_at, lastSyncStatus: c.last_sync_status, notes: c.notes,
       lastRun: s ? { at: s.started_at, status: s.status, records: s.records_read, ignored: s.records_ignored, changes: s.changes, errors: s.errors, warnings: s.warnings } : null,
     };
@@ -296,9 +298,38 @@ export async function runAssignmentImport(caller: Caller, onlyMentor = '') {
   return importAssignments(caller, await src.values(id, tab), onlyMentor);
 }
 
+/** Which Main-sheet rows are being watched (CRP Month window), and which are still waiting for a Company Sheet Link. */
+export async function companyWatch(caller: Caller) {
+  requireAdmin(caller);
+  const from = (await getSetting(S.COMPANY_FROM_MONTH)) || 'Dec';
+  const mainId = await getSetting(S.MAIN_SPREADSHEET_ID), tab = await getSetting(S.MAIN_SHEET_NAME);
+  if (!mainId || !tab) return { from, rows: [], error: 'Set the Main Spreadsheet in Settings first.' };
+  try {
+    const src = await withAccountFallback(sheetSource());
+    const values = await src.values(mainId, tab);
+    const links = await src.hyperlinks(mainId, tab).catch(() => [] as string[][]);
+    const norm = (v: unknown) => cellText(v).toLowerCase().replace(/\s+/g, ' ');
+    const hr = values.findIndex((r) => r.some((c) => norm(c) === 'company name'));
+    if (hr < 0) return { from, rows: [], error: 'The Main Spreadsheet has no "Company Name" header row.' };
+    const col = (...n: string[]) => values[hr].findIndex((c) => n.includes(norm(c)));
+    const C = { name: col('company name'), role: col('role', 'job role', 'designation'), month: col('crp month'), link: col('company sheet link', 'company sheet') };
+    const mine = (await q(`select spreadsheet_id, count(*)::int as n, bool_or(enabled) as on_ from psm_tracker.companies where created_by = 'company-sheet-sync' group by 1`)).rows;
+    const rows: any[] = [];
+    for (let i = hr + 1; i < values.length; i++) {
+      const r = values[i];
+      if (!cellText(r[C.name]) || !monthInWindow(r[C.month], from)) continue;
+      const text = cellText(r[C.link]);
+      const id = parseSheetLink(/spreadsheets\/d\//.test(text) ? text : (links[i]?.[C.link] || text)).id;
+      const tabs = mine.find((x) => x.spreadsheet_id === id)?.n ?? 0;
+      rows.push({ name: cellText(r[C.name]), role: C.role >= 0 ? cellText(r[C.role]) : '', month: cellText(r[C.month]), hasLink: !!id, tabs });
+    }
+    return { from, rows };
+  } catch (e: any) { return { from, rows: [], error: e?.message ?? String(e) }; }
+}
+
 export async function runMainImport(caller: Caller) {
   requireAdmin(caller);
-  const r = await syncCompanySheets(sheetSource(), true);
+  const r = await syncCompanySheets(await withAccountFallback(sheetSource()), true);
   return { message: r.lines[0] ?? 'No new company sheets or tabs found.', errors: r.errors };
 }
 

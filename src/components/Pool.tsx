@@ -45,9 +45,8 @@ function useFillScreen<T extends HTMLElement>() {
     const fit = () => {
       const el = ref.current;
       if (!el) return;
-      el.style.maxHeight = 'none';
-      const top = el.getBoundingClientRect().top;
-      el.style.maxHeight = Math.max(320, window.innerHeight - top - 16) + 'px';
+      const h = Math.max(320, Math.round(window.innerHeight - el.getBoundingClientRect().top - 16)) + 'px';
+      if (el.style.maxHeight !== h) el.style.maxHeight = h; // never reset it first: that would throw the scroll position to the top
     };
     fit();
     const id = window.setInterval(fit, 500); // the header above can wrap / filters can open

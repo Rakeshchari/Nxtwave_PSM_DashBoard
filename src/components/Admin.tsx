@@ -79,7 +79,12 @@ export function CompaniesAdmin({ onChanged }: { onChanged: () => void }) {
   const [edit, setEdit] = useState<any>(null);
   const [preview, setPreview] = useState<{ c: any; p?: any; error?: string } | null>(null);
   const [busy, setBusy] = useState('');
-  const load = useCallback(() => { api('GET', 'admin/companies').then((r) => setRows(r.companies)).catch((e) => toast(e.message, true)); }, [toast]);
+  const [watch, setWatch] = useState<any>(null);
+  const [showOld, setShowOld] = useState(false);
+  const load = useCallback(() => {
+    api('GET', 'admin/companies').then((r) => setRows(r.companies)).catch((e) => toast(e.message, true));
+    api('GET', 'admin/company-watch').then(setWatch).catch(() => null);
+  }, [toast]);
   useEffect(() => { load(); }, [load]);
 
   async function addCompany(e: React.FormEvent) {
@@ -130,21 +135,37 @@ export function CompaniesAdmin({ onChanged }: { onChanged: () => void }) {
           <label className="field">Role<input type="text" value={add.role} onChange={(e) => setAdd({ ...add, role: e.target.value })} /></label>
           <label className="field">Job ID<input type="text" value={add.jobId} onChange={(e) => setAdd({ ...add, jobId: e.target.value })} /></label>
           <label className="field">Handled by<input type="text" value={add.handlingPsm} onChange={(e) => setAdd({ ...add, handlingPsm: e.target.value })} /></label>
-          <label className="field" style={{ gridColumn: '1 / -1' }}>Google Sheet link (Internal / company sheet)<input type="text" required placeholder="https://docs.google.com/spreadsheets/d/…" value={add.link} onChange={(e) => setAdd({ ...add, link: e.target.value })} /></label>
+          <label className="field" style={{ gridColumn: '1 / -1' }}>Company sheet link<input type="text" required placeholder="https://docs.google.com/spreadsheets/d/…" value={add.link} onChange={(e) => setAdd({ ...add, link: e.target.value })} /></label>
           <div><button className="btn">Add &amp; check now</button></div>
         </form>
-        <p className="small muted" style={{ marginBottom: 0 }}>The tab and format are detected automatically and monitoring is switched on. Companies added to the Main Spreadsheet are picked up the same way within a minute.</p>
+        <p className="small muted" style={{ marginBottom: 0 }}>The tab and format are detected automatically and monitoring is switched on. You normally do not need this: companies appear by themselves when the ISE fills the <b>Company Sheet Link</b> in the Main Spreadsheet.</p>
       </div>
+      {watch && (
+        <div className="panel pad" style={{ marginTop: 18 }}>
+          <h2>Watching from the Main Spreadsheet</h2>
+          <p className="small muted" style={{ marginTop: 0 }}>Rows with CRP Month <b>{watch.from}</b> and the next three months. Only the <b>Company Sheet Link</b> is read (never the internal sheet), and every tab of it — Batch 1, Batch 2… — is checked. Change the month in Settings.</p>
+          {watch.error && <div className="issues">{watch.error}</div>}
+          {!watch.error && !watch.rows.length && <div className="small muted">No rows in this window yet.</div>}
+          {watch.rows.length > 0 && <div className="table-wrap"><table>
+            <thead><tr><th>Company</th><th>Role</th><th>Month</th><th>Company Sheet Link</th><th>Tabs watched</th></tr></thead>
+            <tbody>{watch.rows.map((r: any, i: number) => (
+              <tr key={i}><td><b>{r.name}</b></td><td className="small">{r.role || '—'}</td><td>{r.month}</td>
+                <td>{r.hasLink ? <Pill label="Filled" kind="on" /> : <Pill label="Waiting for the ISE" kind="OnHold" />}</td>
+                <td className="num">{r.hasLink ? (r.tabs || <span className="muted">none readable yet</span>) : '—'}</td></tr>))}</tbody>
+          </table></div>}
+        </div>
+      )}
       <div className="toolbar" style={{ marginTop: 18 }}>
         <h2 style={{ margin: 0 }}>Companies &amp; sync health</h2>
+        {rows && rows.some((c) => c.legacy) && <label className="small muted"><input type="checkbox" checked={showOld} onChange={(e) => setShowOld(e.target.checked)} /> show {rows.filter((c) => c.legacy).length} older internal-sheet companies (paused)</label>}
         <span className="spacer" />
         <button className="btn ghost" disabled={!!busy} onClick={() => runSync(undefined, 'quick')}>{busy === 'quick' ? 'Checking…' : 'Check changed sheets now'}</button>
         <button className="btn ghost" disabled={!!busy} onClick={() => runSync(undefined, 'full')}>{busy === 'full' ? 'Reading all…' : 'Full check (read all)'}</button>
       </div>
-      {!rows ? <Empty>Loading…</Empty> : !rows.length ? <Empty>No companies yet.</Empty> : (
+      {!rows ? <Empty>Loading…</Empty> : !rows.filter((c) => showOld || !c.legacy).length ? <Empty>No company sheets are being watched yet. They appear here when an ISE fills the Company Sheet Link of a {watch?.from ?? 'Dec'}+ row in the Main Spreadsheet.</Empty> : (
         <div className="panel table-wrap"><table>
           <thead><tr><th>Company</th><th>Monitoring</th><th>Format</th><th>Last check</th><th>Last result</th><th>Pool / ignored</th><th>Problems</th><th></th></tr></thead>
-          <tbody>{rows.map((c) => {
+          <tbody>{rows.filter((c) => showOld || !c.legacy).map((c) => {
             const status = (c.lastSyncStatus || '').split(' ')[0];
             return (
               <tr key={c.id} className={c.enabled ? '' : 'off'}>

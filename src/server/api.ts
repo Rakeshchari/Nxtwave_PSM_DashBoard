@@ -154,6 +154,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
       if (c && d === 'preview' && m === 'GET') return ok({ preview: await previewMapping(c) });
       if (c && !d && m === 'PATCH') return ok(await admin.updateCompany(me, c, body));
     }
+    if (b === 'company-watch' && m === 'GET') return ok(await admin.companyWatch(me));
     if (b === 'sync' && m === 'POST') {
       const r = await runSync({ mode: body.mode === 'full' ? 'full' : 'quick', companyId: body.companyId || undefined });
       return ok(r);
