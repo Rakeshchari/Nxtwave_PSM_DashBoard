@@ -656,3 +656,25 @@ tbody tr:nth-child(n+2) { animation-delay: .02s; } tbody tr:nth-child(n+5) { ani
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
 }
+
+/* ------------------------------------------------ context-aware top bar */
+.top { transition: padding .25s ease, box-shadow .25s ease, background .25s ease; }
+.top.scrolled { padding-top: 9px; padding-bottom: 9px; box-shadow: 0 10px 30px -18px rgba(20,24,70,.45); background: color-mix(in srgb, var(--bg) 78%, transparent); }
+.top.scrolled .sub, .top.scrolled .eyebrow { display: none; }
+.top.scrolled h1 { font-size: 18px; }
+.top-ico { flex: none; width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center; color: #fff; background: var(--accent-grad); box-shadow: var(--glow), inset 0 1px 0 rgba(255,255,255,.3); transition: transform .3s cubic-bezier(.2,.9,.3,1.4), width .25s, height .25s; }
+.top.scrolled .top-ico { width: 34px; height: 34px; border-radius: 11px; }
+.top:hover .top-ico { transform: rotate(-5deg) scale(1.05); }
+.top[data-tab="notifications"] .top-ico { background: linear-gradient(135deg, #f59e0b, #f97316); box-shadow: 0 8px 22px -6px rgba(245,158,11,.6), inset 0 1px 0 rgba(255,255,255,.3); }
+.top[data-tab="tasks"] .top-ico { background: linear-gradient(135deg, #6366f1, #3b82f6); }
+.top[data-tab="candidates"] .top-ico { background: linear-gradient(135deg, #14b8a6, #0ea5e9); box-shadow: 0 8px 22px -6px rgba(20,184,166,.55), inset 0 1px 0 rgba(255,255,255,.3); }
+.top[data-tab="pool"] .top-ico { background: linear-gradient(135deg, #8b5cf6, #d946ef); box-shadow: 0 8px 22px -6px rgba(139,92,246,.55), inset 0 1px 0 rgba(255,255,255,.3); }
+.top[data-tab="companies"] .top-ico { background: linear-gradient(135deg, #0ea5e9, #6366f1); }
+.top[data-tab="preparation"] .top-ico { background: linear-gradient(135deg, #f59e0b, #ef4444); box-shadow: 0 8px 22px -6px rgba(239,68,68,.45), inset 0 1px 0 rgba(255,255,255,.3); }
+.top[data-tab^="admin"] .top-ico { background: linear-gradient(135deg, #475569, #1e293b); box-shadow: 0 8px 22px -8px rgba(30,41,59,.6), inset 0 1px 0 rgba(255,255,255,.2); }
+.top-title { animation: titleIn .4s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes titleIn { from { opacity: 0; transform: translateX(-8px); } }
+.eyebrow { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .09em; color: var(--accent-2); line-height: 1.2; }
+.eyebrow b { color: var(--text); font-weight: 650; }
+.top-right .btn.sm { height: 34px; }
+@media (max-width: 860px) { .top-ico { display: none; } .eyebrow { display: none; } }

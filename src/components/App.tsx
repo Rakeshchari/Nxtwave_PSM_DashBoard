@@ -14,6 +14,10 @@ import { Tasks } from './Tasks';
 import { Candidates, CompanyTracking, FeedItem, NO_FILTERS, Notifications, Overview, PrepTable, TaskOpener, type Filters } from './Views';
 
 const POLL_MS = 15_000;
+const TAB_TITLES: Record<string, string> = {
+  overview: 'Overview', notifications: 'Notifications', tasks: 'Shortlisting tasks', candidates: 'Candidates', pool: 'Pools', companies: 'Companies',
+  preparation: 'Preparation', 'admin-users': 'Users & access', 'admin-companies': 'Companies & sync', 'admin-settings': 'Settings & imports', 'admin-audit': 'Pool change log',
+};
 type Me = { email: string; name: string; role: 'ADMIN' | 'PSM' };
 
 export default function App() {
@@ -34,6 +38,7 @@ function Shell() {
   const [checking, setChecking] = useState(false);
   const [menu, setMenu] = useState(false);
   const [bell, setBell] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const [search, setSearch] = useState('');
   const [dark, setDark] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -54,6 +59,12 @@ function Shell() {
     api('GET', 'me').then((r) => { if (r.user?.role === 'ADMIN' && localStorage.getItem('psm-mode') === 'psm') setMode('psm'); setMe(r.user); }).catch(() => { window.location.href = '/login'; });
   }, []);
   useEffect(() => { if (me) load(); }, [me, load]);
+  useEffect(() => { document.title = (TAB_TITLES[tab] ? TAB_TITLES[tab] + ' · ' : '') + 'PSM Dashboard'; }, [tab]);
+  useEffect(() => {
+    const on = () => setScrolled(window.scrollY > 8);
+    on(); window.addEventListener('scroll', on, { passive: true });
+    return () => window.removeEventListener('scroll', on);
+  }, []);
   // Pointer spotlight on cards: sets --mx/--my so the CSS glow follows the cursor (no re-render, no layout work).
   useEffect(() => {
     const move = (e: PointerEvent) => {
@@ -186,6 +197,13 @@ function Shell() {
     'admin-settings': 'Main Spreadsheet, assignment sheet and imports', 'admin-audit': 'Every pool change: who, when, before → after',
   };
   const title = [...nav, ...adminNav].find((n) => n[0] === tab)?.[1] ?? '';
+  const NAV_ICON: Record<string, string> = Object.fromEntries([...nav, ...adminNav].map((n) => [n[0], n[2]]));
+  const area = tab.startsWith('admin') ? 'Admin' : psmMode ? 'My PSM work' : 'Workspace';
+  // The top bar only shows what the current page can use: the global candidate search and "view as" are
+  // meaningless on the pool and notification pages (they have their own search), on the admin pages, and on tasks.
+  const showSearch = ['overview', 'candidates', 'companies', 'preparation'].includes(tab);
+  const showViewAs = isAdmin && ['overview', 'notifications', 'tasks', 'candidates', 'companies', 'preparation'].includes(tab);
+  const viewingAs = psms.find((p) => p.email === viewAs);
   const lastSync = parseIst(data?.lastSyncAt);
   const stale = !lastSync || Date.now() - lastSync.getTime() > 5 * 60_000;
   const navBtn = ([k, label, icon, badge]: [string, string, string, (string | number)?]) => (
@@ -217,17 +235,21 @@ function Shell() {
         </div>
       </aside>
       <div className="main">
-        <header className="top">
+        <header className={'top' + (scrolled ? ' scrolled' : '')} data-tab={tab}>
           <button className="btn ghost icon menu-btn" aria-label="Menu" onClick={() => setMenu(!menu)}><Icon name="menu" size={18} /></button>
-          <div className="top-title"><h1>{title}</h1><div className="sub">{SUB[tab]}</div></div>
+          <span className="top-ico" aria-hidden="true"><Icon name={NAV_ICON[tab] ?? 'home'} size={20} /></span>
+          <div className="top-title" key={tab}>
+            <div className="eyebrow">{area}{viewingAs && showViewAs ? <> · <b>viewing as {viewingAs.name}</b></> : null}</div>
+            <h1>{title}</h1><div className="sub">{SUB[tab]}</div>
+          </div>
           <div className="top-right">
-            {!tab.startsWith('admin') && (
+            {showSearch && (
               <form className="search" onSubmit={(e) => { e.preventDefault(); go('candidates', { q: search }); }}>
                 <Icon name="search" size={16} />
                 <input type="search" placeholder="Search candidates…   /" value={search} ref={searchRef} onChange={(e) => setSearch(e.target.value)} />
               </form>
             )}
-            {isAdmin && !tab.startsWith('admin') && (
+            {showViewAs && (
               <select value={viewAs} onChange={(e) => setViewAs(e.target.value)} aria-label="View as">
                 <option value="">All PSMs</option>
                 {psms.map((p) => <option key={p.email} value={p.email}>View as {p.name}{p.role === 'ADMIN' ? ' (admin)' : ''}</option>)}
