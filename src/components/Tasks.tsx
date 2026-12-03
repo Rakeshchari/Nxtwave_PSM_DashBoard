@@ -179,6 +179,7 @@ function TaskModal({ taskKey, onClose, onSaved }: { taskKey: string; onClose: ()
       fill(r); onSaved();
       const w = r.task.write;
       toast(w.status === 'WRITTEN' ? `Updated in the sheet (row ${r.task.row})` : w.status === 'PENDING' ? 'Saved — it will be written to the sheet as soon as access allows' : `Saved, but not written: ${w.error}`, w.status === 'FAILED');
+      if (w.status !== 'FAILED') { onClose(); return; } // done: close the window; a failed write stays open so the reason and Retry are visible
     } catch (err: any) { toast(err.message, true); }
     setBusy(false);
   }
