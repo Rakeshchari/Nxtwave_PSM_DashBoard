@@ -119,3 +119,33 @@ test('the company-history window finds details by mobile; another PSM is refused
   assert.equal((await w.api('psm1@example.com', 'GET', 'pool/mobile/9000000000')).status, 404);
   assert.equal((await w.api('psm1@example.com', 'GET', 'pool/mobile/abc')).status, 400);
 });
+
+test('filter data: "cleared" means Cleared, Shortlisted or any Hire; "not" means Not Cleared or Rejected; the pool list carries it', async () => {
+  const { outcomeOf, facetsOf } = await import('../src/server/pool');
+  for (const [s, o] of [['Cleared', 'cleared'], ['Shortlisted', 'cleared'], ['Strong Hire', 'cleared'], ['Medium Hire', 'cleared'], ['Low Hire', 'cleared'],
+    ['Not Cleared', 'not'], ['Rejected', 'not'], ['Reject', 'not'], ['', ''], ['Pending', '']] as const) assert.equal(outcomeOf(s), o, s);
+  const parsed = parseCandidateDetails(SHEET, 1).get('9111111111')!.details;
+  const f = facetsOf(parsed);
+  assert.equal(f.old, 'Bucket - A');
+  assert.equal(f.A.tr1, 'cleared');
+  assert.equal(f.A.tr2, 'not');
+  assert.equal(f.C.tr1, 'cleared');
+  assert.equal(f.B.tr1, '');
+  assert.deepEqual([f.dsaClearance, f.dsaVerdict, f.dsaLevel, f.resume], ['Cleared', 'Strong', 'L3', true]);
+
+  const w = await world();
+  w.src.add(SHEET_ID, [{ title: 'Pool', values: SHEET }]);
+  await w.sql(`insert into psm_tracker.settings (key, value) values ('assignment_sheet_id', $1), ('assignment_sheet_tab', 'Pool')`, [SHEET_ID]);
+  await w.api('admin@example.com', 'POST', 'admin/import/assignments', {});
+  const list = ((await w.api('psm1@example.com', 'GET', 'pool')).body as any).candidates;
+  const asha = list.find((c: any) => c.name === 'Asha');
+  assert.equal(asha.facets.dsaClearance, 'Cleared');
+  assert.equal(asha.facets.A.tr1, 'cleared');
+  assert.ok(!('details' in asha), 'the full details are not sent with the list');
+  const bala = ((await w.api('psm2@example.com', 'GET', 'pool')).body as any).candidates.find((c: any) => c.name === 'Bala');
+  assert.equal(bala.facets.old, '');
+  const manual = await w.api('psm1@example.com', 'POST', 'pool', { name: 'Manual Person', mobile: '9555555555' });
+  assert.equal(manual.status, 200);
+  const manualRow = ((await w.api('psm1@example.com', 'GET', 'pool')).body as any).candidates.find((c: any) => c.name === 'Manual Person');
+  assert.equal(manualRow.facets, null, 'a candidate added by hand has no assessment data');
+});

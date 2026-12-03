@@ -83,7 +83,7 @@ export async function listPool(caller: Caller, scope = 'mine') {
     else { where = 'c.psm_email = $1'; params = [scope.toLowerCase()]; }
   }
   const r = await q(
-    `select c.id, c.code, c.name, c.mobile, c.email, c.external_id, c.psm_email, c.active, c.notes, c.updated_at, c.updated_by, c.tags,
+    `select c.id, c.code, c.name, c.mobile, c.email, c.external_id, c.psm_email, c.active, c.notes, c.updated_at, c.updated_by, c.tags, c.details,
             (c.details_at <> '') as has_details, u.name as psm_name
        from psm_tracker.candidates c left join psm_tracker.users u on u.email = c.psm_email
       where ${where} order by c.active desc, c.name`, params);
@@ -91,7 +91,7 @@ export async function listPool(caller: Caller, scope = 'mine') {
   const apps = new Map(tracked.rows.map((t) => [t.mobile, t.n]));
   return r.rows.map((c) => ({
     id: Number(c.id), code: c.code, name: c.name, mobile: c.mobile, email: c.email ?? '', externalId: c.external_id ?? '',
-    psmEmail: c.psm_email ?? '', psmName: c.psm_name ?? '', active: c.active, notes: c.notes ?? '', tags: parseTags(c.tags), hasDetails: !!c.has_details,
+    psmEmail: c.psm_email ?? '', psmName: c.psm_name ?? '', active: c.active, notes: c.notes ?? '', tags: parseTags(c.tags), hasDetails: !!c.has_details, facets: c.has_details ? facetsOf(parseDetails(c.details)) : null,
     updatedAt: c.updated_at ? new Date(c.updated_at).toISOString() : '', updatedBy: c.updated_by ?? '',
     applications: apps.get(c.mobile) ?? 0, mobileLocked: (apps.get(c.mobile) ?? 0) > 0,
   }));
@@ -108,6 +108,27 @@ export function parseTags(v: unknown): string[] {
     if (s && !seen.has(s.toLowerCase())) { seen.add(s.toLowerCase()); out.push(s); }
   }
   return out.slice(0, 20);
+}
+
+/** "Cleared" in any of the sheet's words: Cleared, Shortlisted, Strong/Medium/Low Hire. "not" = Not Cleared, Rejected, Reject. */
+export function outcomeOf(status: unknown): 'cleared' | 'not' | '' {
+  const s = cellText(status).toLowerCase();
+  if (!s) return '';
+  if (/not\s*clear|reject|fail|no\s*hire/.test(s)) return 'not';
+  if (/clear|shortlist|hire|pass|select/.test(s)) return 'cleared';
+  return '';
+}
+
+/** What the pool list needs to filter on, without sending the whole details blob. */
+export function facetsOf(details: any) {
+  const b = details?.buckets ?? {};
+  const tr = (bucket: string, round: string) => outcomeOf(b[bucket]?.[round]?.status);
+  const dsa = details?.skills?.dsa ?? {};
+  return {
+    old: cellText(details?.oldAssessment), resume: !!details?.resume,
+    dsaClearance: cellText(dsa.clearance), dsaVerdict: cellText(dsa.verdict), dsaLevel: cellText(dsa.level),
+    A: { tr1: tr('A', 'tr1'), tr2: tr('A', 'tr2') }, B: { tr1: tr('B', 'tr1'), tr2: tr('B', 'tr2') }, C: { tr1: tr('C', 'tr1'), tr2: tr('C', 'tr2') },
+  };
 }
 
 function parseDetails(v: unknown) { try { return JSON.parse(typeof v === 'string' ? v : '{}') ?? {}; } catch { return {}; } }

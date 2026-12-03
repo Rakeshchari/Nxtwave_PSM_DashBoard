@@ -410,3 +410,9 @@ tr.off td { color: var(--muted); }
 .tag.editable button { border: 0; background: none; color: inherit; cursor: pointer; font-size: 15px; line-height: 1; padding: 0; opacity: .7; }
 .tag.editable button:hover { opacity: 1; }
 .tag-input { border: 1px dashed var(--line); border-radius: 6px; padding: 3px 8px; font-size: 12.5px; min-width: 190px; background: transparent; color: var(--text); }
+
+.filters-panel { margin-bottom: 14px; display: grid; gap: 10px; }
+.filters-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; align-items: end; }
+.fsel select { width: 100%; }
+.fsel.check { display: flex; align-items: center; gap: 6px; padding-bottom: 8px; }
+.btn.ghost.on { background: var(--accent-soft); color: var(--accent-2); border-color: transparent; }

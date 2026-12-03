@@ -8,7 +8,35 @@ import { Empty, Modal, Person, Pill, useToast } from './ui';
 interface Cand {
   id: number; code: string; name: string; mobile: string; email: string; externalId: string; psmEmail: string; psmName: string;
   active: boolean; notes: string; updatedAt: string; updatedBy: string; applications: number; mobileLocked: boolean; tags: string[]; hasDetails: boolean;
+  facets: null | { old: string; resume: boolean; dsaClearance: string; dsaVerdict: string; dsaLevel: string;
+    A: { tr1: string; tr2: string }; B: { tr1: string; tr2: string }; C: { tr1: string; tr2: string } };
 }
+
+const NO_FILTER = { old: '', bucket: '', tr1: '', tr2: '', dsaClearance: '', dsaVerdict: '', dsaLevel: '', tag: '', resume: false };
+type PoolFilter = typeof NO_FILTER;
+
+/** Does this candidate pass the assessment filters? (TR1/TR2 look at one bucket, or at any bucket when none is chosen.) */
+function passes(c: Cand, f: PoolFilter) {
+  const x = c.facets;
+  const needsDetails = f.old || f.tr1 || f.tr2 || f.dsaClearance || f.dsaVerdict || f.dsaLevel || f.resume;
+  if (needsDetails && !x) return false;
+  if (f.tag && !c.tags.some((t) => t.toLowerCase() === f.tag.toLowerCase())) return false;
+  if (!x) return true;
+  if (f.old && x.old !== f.old) return false;
+  if (f.dsaClearance && x.dsaClearance !== f.dsaClearance) return false;
+  if (f.dsaVerdict && x.dsaVerdict !== f.dsaVerdict) return false;
+  if (f.dsaLevel && x.dsaLevel !== f.dsaLevel) return false;
+  if (f.resume && !x.resume) return false;
+  const buckets = f.bucket ? [f.bucket as 'A' | 'B' | 'C'] : (['A', 'B', 'C'] as const);
+  if (f.tr1 && !buckets.some((b) => x[b].tr1 === f.tr1)) return false;
+  if (f.tr2 && !buckets.some((b) => x[b].tr2 === f.tr2)) return false;
+  return true;
+}
+const countBy = (rows: Cand[], pick: (c: Cand) => string | undefined) => {
+  const m = new Map<string, number>();
+  rows.forEach((c) => { const v = pick(c); if (v) m.set(v, (m.get(v) ?? 0) + 1); });
+  return Array.from(m).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], undefined, { numeric: true }));
+};
 
 export function Pool({ me, psms, openHistory, onChanged }: {
   me: { email: string; role: string }; psms: { email: string; name: string; role: string }[];
@@ -23,6 +51,8 @@ export function Pool({ me, psms, openHistory, onChanged }: {
   const [editing, setEditing] = useState<Cand | 'new' | null>(null);
   const [auditFor, setAuditFor] = useState<Cand | null>(null);
   const [detailFor, setDetailFor] = useState<Cand | null>(null);
+  const [flt, setFlt] = useState<PoolFilter>(NO_FILTER);
+  const [showFilters, setShowFilters] = useState(false);
 
   const load = useCallback(() => {
     api<{ candidates: Cand[] }>('GET', `pool?scope=${encodeURIComponent(scope)}`).then((r) => setRows(r.candidates)).catch((e) => toast(e.message, true));
@@ -35,7 +65,23 @@ export function Pool({ me, psms, openHistory, onChanged }: {
   }
 
   const q = search.trim().toLowerCase();
-  const shown = (rows ?? []).filter((c) => (showRemoved || c.active) && (!q || [c.name, c.mobile, c.email, c.code, c.psmName, c.notes, ...c.tags].join(' ').toLowerCase().includes(q)));
+  const base = (rows ?? []).filter((c) => showRemoved || c.active);
+  const shown = base.filter((c) => (!q || [c.name, c.mobile, c.email, c.code, c.psmName, c.notes, ...c.tags].join(' ').toLowerCase().includes(q)) && passes(c, flt));
+  const activeFilters = Object.entries(flt).filter(([, v]) => !!v).length;
+  const set = (k: keyof PoolFilter) => (e: any) => setFlt({ ...flt, [k]: k === 'resume' ? e.target.checked : e.target.value });
+  const opts = {
+    old: countBy(base, (c) => c.facets?.old), dsaClearance: countBy(base, (c) => c.facets?.dsaClearance),
+    dsaVerdict: countBy(base, (c) => c.facets?.dsaVerdict), dsaLevel: countBy(base, (c) => c.facets?.dsaLevel),
+    tag: countBy(base.flatMap((c) => c.tags.map((t) => ({ ...c, tags: [t] }))), (c) => c.tags[0]),
+  };
+  const sel = (k: keyof PoolFilter, label: string, list: [string, number][]) => list.length > 0 && (
+    <label className="field fsel">{label}
+      <select value={flt[k] as string} onChange={set(k)}><option value="">All</option>{list.map(([v, n]) => <option key={v} value={v}>{v} ({n})</option>)}</select></label>
+  );
+  const round = (k: 'tr1' | 'tr2', label: string) => (
+    <label className="field fsel">{label}
+      <select value={flt[k]} onChange={set(k)}><option value="">All</option><option value="cleared">Cleared</option><option value="not">Not cleared</option></select></label>
+  );
   const psmList = psms; // PSMs and admins who also own a pool
 
   return (
@@ -48,10 +94,30 @@ export function Pool({ me, psms, openHistory, onChanged }: {
             {psmList.map((p) => <option key={p.email} value={p.email}>{p.name}&apos;s pool</option>)}
           </select>
         )}
+        <button className={'btn ghost' + (activeFilters ? ' on' : '')} onClick={() => setShowFilters(!showFilters)}>
+          <Icon name="filter" size={16} /> Filters{activeFilters ? ` (${activeFilters})` : ''}</button>
+        {activeFilters > 0 && <button className="btn ghost sm" onClick={() => setFlt(NO_FILTER)}>Clear filters</button>}
         <label className="small muted"><input type="checkbox" checked={showRemoved} onChange={(e) => setShowRemoved(e.target.checked)} /> show removed</label>
-        <span className="spacer small muted">{shown.length} candidate(s)</span>
+        <span className="spacer small muted">{shown.length === base.length ? `${shown.length} candidate(s)` : `${shown.length} of ${base.length} candidate(s)`}</span>
         <button className="btn" onClick={() => setEditing('new')}><Icon name="plus" size={16} /> Add candidate</button>
       </div>
+      {showFilters && (
+        <section className="panel pad filters-panel">
+          <div className="filters-grid">
+            {sel('old', 'Old assessment', opts.old)}
+            {round('tr1', 'TR 1 result')}
+            {round('tr2', 'TR 2 result')}
+            <label className="field fsel">…in bucket
+              <select value={flt.bucket} onChange={set('bucket')}><option value="">Any bucket</option><option value="A">Bucket A</option><option value="B">Bucket B</option><option value="C">Bucket C</option></select></label>
+            {sel('dsaClearance', 'DSA clearance', opts.dsaClearance)}
+            {sel('dsaVerdict', 'DSA verdict band', opts.dsaVerdict)}
+            {sel('dsaLevel', 'DSA level', opts.dsaLevel)}
+            {sel('tag', 'Tag', opts.tag)}
+            <label className="small fsel check"><input type="checkbox" checked={flt.resume} onChange={set('resume')} /> Has a resume link</label>
+          </div>
+          <div className="small muted">“Cleared” covers Cleared, Shortlisted and any Hire (Strong / Medium / Low). “Not cleared” covers Not Cleared and Rejected. TR 1 / TR 2 look at every bucket unless you pick one. Candidates without assessment details are left out when an assessment filter is on.</div>
+        </section>
+      )}
       {!rows ? <Empty>Loading…</Empty> : (
         <div className="panel table-wrap">
           <table>
@@ -93,7 +159,7 @@ export function Pool({ me, psms, openHistory, onChanged }: {
                   </div></td>
                 </tr>
               ))}
-              {!shown.length && <tr><td colSpan={8}><Empty>{rows.length ? 'No candidates match.' : 'No candidates in this pool yet. Use “Add candidate”.'}</Empty></td></tr>}
+              {!shown.length && <tr><td colSpan={8}><Empty>{rows.length ? 'No candidates match the search and filters.' : 'No candidates in this pool yet. Use “Add candidate”.'}</Empty></td></tr>}
             </tbody>
           </table>
         </div>
