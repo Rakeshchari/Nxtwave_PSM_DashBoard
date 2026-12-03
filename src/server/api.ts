@@ -116,7 +116,9 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     const id = Number(b);
     if (!Number.isInteger(id) || id <= 0) throw badRequest('Invalid candidate.');
     if (c === 'audit' && m === 'GET') return ok({ audit: await pool.candidateAudit(me, id) });
+    if (!c && m === 'GET') return ok({ candidate: await pool.candidateDetails(me, id) });
     if (!c && m === 'PATCH') {
+      if (body.action === 'tags') return ok(await pool.setTags(me, id, body.tags));
       if (body.action === 'remove') return ok({ candidate: await pool.removeCandidate(me, id) });
       if (body.action === 'transfer') return ok({ candidate: await pool.transferCandidate(me, id, String(body.psmEmail ?? '')) });
       return ok({ candidate: await pool.updateCandidate(me, id, body) });

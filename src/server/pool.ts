@@ -9,8 +9,9 @@
  *  - removing keeps the record (tracking stops); adding the same mobile again restores it
  *  - every change is written to pool_audit with before → after
  */
-import { CONFIG, cellText, formatId, normalizeMobile, parseIdNumber, type Caller, type Row } from '@/core';
+import { CONFIG, cellText, formatId, formatTimestamp, normalizeMobile, parseIdNumber, type Caller, type Row } from '@/core';
 import { q, tx, type Q } from './db';
+import { parseCandidateDetails } from './candidate-details';
 import { badRequest, conflict, forbidden, notFound } from './errors';
 
 const isAdmin = (c: Caller) => c.role === 'ADMIN';
@@ -32,7 +33,7 @@ async function audit(db: Q, candidateId: number, action: string, by: string, bef
   );
 }
 
-const PUBLIC_FIELDS = ['code', 'name', 'mobile', 'email', 'psm_email', 'active', 'notes'];
+const PUBLIC_FIELDS = ['code', 'name', 'mobile', 'email', 'psm_email', 'active', 'notes', 'tags'];
 const pick = (r: Row) => Object.fromEntries(PUBLIC_FIELDS.map((k) => [k, r[k] ?? null]));
 
 async function getCandidate(id: number, db: Q = { query: q } as Q) {
@@ -82,18 +83,85 @@ export async function listPool(caller: Caller, scope = 'mine') {
     else { where = 'c.psm_email = $1'; params = [scope.toLowerCase()]; }
   }
   const r = await q(
-    `select c.id, c.code, c.name, c.mobile, c.email, c.external_id, c.psm_email, c.active, c.notes, c.updated_at, c.updated_by,
-            u.name as psm_name
+    `select c.id, c.code, c.name, c.mobile, c.email, c.external_id, c.psm_email, c.active, c.notes, c.updated_at, c.updated_by, c.tags,
+            (c.details_at <> '') as has_details, u.name as psm_name
        from psm_tracker.candidates c left join psm_tracker.users u on u.email = c.psm_email
       where ${where} order by c.active desc, c.name`, params);
   const tracked = await q(`select mobile, count(*)::int as n from psm_tracker.snapshots group by mobile`);
   const apps = new Map(tracked.rows.map((t) => [t.mobile, t.n]));
   return r.rows.map((c) => ({
     id: Number(c.id), code: c.code, name: c.name, mobile: c.mobile, email: c.email ?? '', externalId: c.external_id ?? '',
-    psmEmail: c.psm_email ?? '', psmName: c.psm_name ?? '', active: c.active, notes: c.notes ?? '',
+    psmEmail: c.psm_email ?? '', psmName: c.psm_name ?? '', active: c.active, notes: c.notes ?? '', tags: parseTags(c.tags), hasDetails: !!c.has_details,
     updatedAt: c.updated_at ? new Date(c.updated_at).toISOString() : '', updatedBy: c.updated_by ?? '',
     applications: apps.get(c.mobile) ?? 0, mobileLocked: (apps.get(c.mobile) ?? 0) > 0,
   }));
+}
+
+/** Tags are free text: trimmed, unique (ignoring case), at most 20 of 40 characters each. */
+export function parseTags(v: unknown): string[] {
+  let arr: unknown[] = [];
+  if (Array.isArray(v)) arr = v;
+  else if (typeof v === 'string' && v.trim()) { try { const j = JSON.parse(v); arr = Array.isArray(j) ? j : []; } catch { arr = v.split(','); } }
+  const seen = new Set<string>(), out: string[] = [];
+  for (const t of arr) {
+    const s = cellText(t).replace(/\s+/g, ' ').slice(0, 40);
+    if (s && !seen.has(s.toLowerCase())) { seen.add(s.toLowerCase()); out.push(s); }
+  }
+  return out.slice(0, 20);
+}
+
+function parseDetails(v: unknown) { try { return JSON.parse(typeof v === 'string' ? v : '{}') ?? {}; } catch { return {}; } }
+
+/** One candidate with the assessment details from the sheet. Only the owner PSM (or an admin) may open it. */
+export async function candidateDetails(caller: Caller, id: number) {
+  const row = await getCandidate(id);
+  assertCanEdit(caller, row);
+  const psm = row.psm_email ? (await q(`select name from psm_tracker.users where email = $1`, [row.psm_email])).rows[0]?.name ?? row.psm_email : '';
+  return {
+    id: Number(row.id), code: row.code, name: row.name, mobile: row.mobile, email: row.email ?? '', externalId: row.external_id ?? '',
+    psmName: psm, active: row.active, notes: row.notes ?? '', tags: parseTags(row.tags),
+    details: parseDetails(row.details), detailsAt: row.details_at ?? '',
+  };
+}
+
+/** The owner PSM (or an admin) sets the candidate's tags — any text. */
+export async function setTags(caller: Caller, id: number, tags: unknown) {
+  const row = await getCandidate(id);
+  assertCanEdit(caller, row);
+  if (!Array.isArray(tags)) throw badRequest('Tags must be a list.');
+  const next = parseTags(tags);
+  if (JSON.stringify(next) === JSON.stringify(parseTags(row.tags))) return { tags: next };
+  await tx(async (db) => {
+    await db.query(`update psm_tracker.candidates set tags = $2, updated_at = now(), updated_by = $3 where id = $1`, [id, JSON.stringify(next), caller.email]);
+    await audit(db, id, 'TAGS', caller.email, pick(row), pick(await getCandidate(id, db)));
+  });
+  return { tags: next };
+}
+
+/**
+ * After an assignment import: copy the assessment columns of the sheet onto every candidate that is in the portal
+ * (matched by mobile). Details are refreshed; owner, notes and tags are never touched, except that EMPTY tags are
+ * seeded once from the sheet's "Priority Tag".
+ */
+async function refreshDetails(values: any[][], headerRow: number, onlyMentor: string) {
+  const parsed = parseCandidateDetails(values, headerRow, onlyMentor);
+  if (!parsed.size) return 0;
+  const now = formatTimestamp();
+  const rows = (await q(`select id, mobile, details, tags from psm_tracker.candidates`)).rows;
+  const todo: { id: number; details: string; tags: string | null }[] = [];
+  for (const c of rows) {
+    const p = parsed.get(c.mobile);
+    if (!p) continue;
+    const json = JSON.stringify(p.details);
+    const seed = p.priorityTag && !parseTags(c.tags).length ? JSON.stringify(parseTags([p.priorityTag])) : null;
+    if (json !== c.details || seed) todo.push({ id: Number(c.id), details: json, tags: seed });
+  }
+  for (let i = 0; i < todo.length; i += 5) {
+    await Promise.all(todo.slice(i, i + 5).map((t) => q(
+      `update psm_tracker.candidates set details = $2, details_at = $3${t.tags ? ', tags = $4' : ''} where id = $1`,
+      t.tags ? [t.id, t.details, now, t.tags] : [t.id, t.details, now])));
+  }
+  return todo.length;
 }
 
 export async function addCandidate(caller: Caller, input: CandidateInput) {
@@ -277,8 +345,10 @@ export async function importAssignments(caller: Caller, values: any[][], onlyMen
     });
     filled++;
   }
+  const headerRow = values.findIndex((r) => r === plan.header);
+  const detailsUpdated = headerRow >= 0 ? await refreshDetails(values, headerRow, onlyMentor) : 0;
   return {
-    added, filled, alreadyPresent: plan.skipped, noMentor: plan.noMentor, unassigned,
+    added, filled, detailsUpdated, alreadyPresent: plan.skipped, noMentor: plan.noMentor, unassigned,
     unknownMentors: Object.keys(plan.unknownMentors), conflicts: plan.conflicts.slice(0, 50), invalid: plan.invalid.slice(0, 50),
     perMentor: plan.mentors,
   };

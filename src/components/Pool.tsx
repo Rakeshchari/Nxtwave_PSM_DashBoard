@@ -1,12 +1,13 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { ago, api, fmtDateTime } from '@/lib/client';
+import { CandidateDetailsModal } from './CandidateDetails';
 import { Icon } from './icons';
 import { Empty, Modal, Person, Pill, useToast } from './ui';
 
 interface Cand {
   id: number; code: string; name: string; mobile: string; email: string; externalId: string; psmEmail: string; psmName: string;
-  active: boolean; notes: string; updatedAt: string; updatedBy: string; applications: number; mobileLocked: boolean;
+  active: boolean; notes: string; updatedAt: string; updatedBy: string; applications: number; mobileLocked: boolean; tags: string[]; hasDetails: boolean;
 }
 
 export function Pool({ me, psms, openHistory, onChanged }: {
@@ -21,6 +22,7 @@ export function Pool({ me, psms, openHistory, onChanged }: {
   const [showRemoved, setShowRemoved] = useState(false);
   const [editing, setEditing] = useState<Cand | 'new' | null>(null);
   const [auditFor, setAuditFor] = useState<Cand | null>(null);
+  const [detailFor, setDetailFor] = useState<Cand | null>(null);
 
   const load = useCallback(() => {
     api<{ candidates: Cand[] }>('GET', `pool?scope=${encodeURIComponent(scope)}`).then((r) => setRows(r.candidates)).catch((e) => toast(e.message, true));
@@ -33,7 +35,7 @@ export function Pool({ me, psms, openHistory, onChanged }: {
   }
 
   const q = search.trim().toLowerCase();
-  const shown = (rows ?? []).filter((c) => (showRemoved || c.active) && (!q || [c.name, c.mobile, c.email, c.code, c.psmName, c.notes].join(' ').toLowerCase().includes(q)));
+  const shown = (rows ?? []).filter((c) => (showRemoved || c.active) && (!q || [c.name, c.mobile, c.email, c.code, c.psmName, c.notes, ...c.tags].join(' ').toLowerCase().includes(q)));
   const psmList = psms; // PSMs and admins who also own a pool
 
   return (
@@ -53,13 +55,14 @@ export function Pool({ me, psms, openHistory, onChanged }: {
       {!rows ? <Empty>Loading…</Empty> : (
         <div className="panel table-wrap">
           <table>
-            <thead><tr><th>Candidate</th><th>Contact</th>{scope !== 'mine' && <th>PSM</th>}<th>Companies</th><th>Notes</th><th>Updated</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+            <thead><tr><th>Candidate</th><th>Contact</th>{scope !== 'mine' && <th>PSM</th>}<th>Tags</th><th>Companies</th><th>Notes</th><th>Updated</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
             <tbody>
               {shown.map((c) => (
                 <tr key={c.id} className={c.active ? '' : 'off'}>
-                  <td><Person name={c.name} sub={c.active ? c.code : <Pill label="Removed" />} /></td>
+                  <td><button className="link plain" title="Open details, assessment and tags" onClick={() => setDetailFor(c)}><Person name={c.name} sub={c.active ? c.code : <Pill label="Removed" />} /></button></td>
                   <td><div className="num">{c.mobile}</div><div className="small muted cell-clip" title={c.email || ''}>{c.email || '—'}</div></td>
                   {scope !== 'mine' && <td>{c.psmName || <Pill label="Unassigned" kind="OnHold" />}</td>}
+                  <td><div className="tags">{c.tags.length ? c.tags.slice(0, 3).map((t) => <span key={t} className="tag">{t}</span>) : <span className="muted">—</span>}{c.tags.length > 3 ? <span className="small muted">+{c.tags.length - 3}</span> : null}</div></td>
                   <td className="num">{c.applications ? <button className="link" onClick={() => openHistory(c.mobile)}>{c.applications}</button> : '0'}</td>
                   <td className="small cell-clip" title={c.notes || ''}>{c.notes || <span className="muted">—</span>}</td>
                   <td className="small muted" style={{ whiteSpace: 'nowrap' }} title={[c.updatedAt ? fmtDateTime(c.updatedAt) : '', c.updatedBy || ''].filter(Boolean).join(' · ')}>{c.updatedAt ? ago(c.updatedAt) : '—'}{c.updatedBy ? <div className="cell-clip">{String(c.updatedBy).split('@')[0]}</div> : null}</td>
@@ -98,6 +101,9 @@ export function Pool({ me, psms, openHistory, onChanged }: {
       {editing && <CandidateForm cand={editing === 'new' ? null : editing} isAdmin={isAdmin} psms={psmList} defaultPsm={scope.includes('@') ? scope : ''}
         onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); onChanged(); }} />}
       {auditFor && <AuditModal cand={auditFor} onClose={() => setAuditFor(null)} />}
+      {detailFor && <CandidateDetailsModal id={detailFor.id} name={detailFor.name} onClose={() => setDetailFor(null)}
+        knownTags={Array.from(new Set((rows ?? []).flatMap((r) => r.tags)))}
+        onTags={(id, tags) => setRows((rs) => (rs ?? []).map((r) => (r.id === id ? { ...r, tags } : r)))} />}
     </>
   );
 }

@@ -412,6 +412,7 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
           <div className="kv small">
             <span className="muted">Added</span><span>{result.added} ({result.unassigned} without a PSM yet)</span>
             <span className="muted">PSM filled in</span><span>{result.filled}</span>
+            <span className="muted">Assessment details refreshed</span><span>{result.detailsUpdated ?? 0} candidate(s)</span>
             <span className="muted">Already in the portal</span><span>{result.alreadyPresent}</span>
             <span className="muted">No mentor in the sheet</span><span>{result.noMentor}</span>
             <span className="muted">Per mentor</span><span>{Object.entries(result.perMentor).map(([k, v]) => `${k} ${v}`).join(', ') || '—'}</span>

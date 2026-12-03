@@ -1,0 +1,141 @@
+'use client';
+/** A pool candidate's assessment details (from the assignment sheet) + free-text tags the owning mentor edits. */
+import { useEffect, useState } from 'react';
+import { api, fmtDateTime } from '@/lib/client';
+import { Empty, Modal, Pill, useToast } from './ui';
+
+const isUrl = (s?: string) => /^https?:\/\//i.test(s || '');
+const SKILL_LABEL: Record<string, string> = { dsa: 'DSA', frontend: 'Frontend', software: 'Software', backend: 'Backend' };
+const SKILL_ORDER = ['dsa', 'frontend', 'software', 'backend'];
+
+function Link({ href, label }: { href?: string; label: string }) {
+  return isUrl(href) ? <a className="btn ghost sm" href={href} target="_blank" rel="noreferrer">{label}</a> : null;
+}
+const val = (v?: string) => (v ? v : <span className="muted">—</span>);
+const tone = (s?: string) => (/^(clear|pass|selected|yes|cleared)/i.test(s || '') ? 'Selected' : /(not|fail|reject|no)/i.test(s || '') ? 'Rejected' : undefined);
+
+export function CandidateDetailsModal({ id, name, knownTags, onClose, onTags }: {
+  id: number; name: string; knownTags: string[]; onClose: () => void; onTags: (id: number, tags: string[]) => void;
+}) {
+  const toast = useToast();
+  const [c, setC] = useState<any>(null);
+  const [tags, setTags] = useState<string[]>([]);
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api('GET', `pool/${id}`).then((r) => { setC(r.candidate); setTags(r.candidate.tags); }).catch((e) => { toast(e.message, true); onClose(); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  async function save(next: string[]) {
+    setBusy(true);
+    try { const r = await api('PATCH', `pool/${id}`, { action: 'tags', tags: next }); setTags(r.tags); onTags(id, r.tags); }
+    catch (e: any) { toast(e.message, true); }
+    setBusy(false);
+  }
+  function add(raw: string) {
+    const parts = raw.split(',').map((t) => t.trim()).filter(Boolean);
+    if (!parts.length) return;
+    setDraft('');
+    save([...tags, ...parts.filter((p) => !tags.some((t) => t.toLowerCase() === p.toLowerCase()))]);
+  }
+
+  if (!c) return <Modal onClose={onClose}><Empty>Loading…</Empty></Modal>;
+  const d = c.details ?? {};
+  const buckets = ['A', 'B', 'C'].filter((b) => d.buckets?.[b]);
+  const skills = SKILL_ORDER.filter((s) => d.skills?.[s]);
+  const dsa = d.skills?.dsa;
+  const suggestions = knownTags.filter((t) => !tags.some((x) => x.toLowerCase() === t.toLowerCase())).slice(0, 12);
+  const hasAny = !!c.detailsAt;
+
+  return (
+    <Modal onClose={onClose}>
+      <div className="task-head">
+        <div>
+          <h2 style={{ margin: 0 }}>{c.name}</h2>
+          <div className="muted small">{[c.mobile, c.email, c.psmName && `PSM ${c.psmName}`, d.yog && `YOG ${d.yog}`, d.uid && `UID ${d.uid}`].filter(Boolean).join(' · ')}</div>
+        </div>
+        {d.oldAssessment ? <Pill label={d.oldAssessment} kind="InProgress" /> : null}
+      </div>
+
+      <section className="cd-section">
+        <h4>Tags <span className="muted" style={{ textTransform: 'none', letterSpacing: 0 }}>— your own, type anything</span></h4>
+        <div className="tags">
+          {tags.map((t) => (
+            <span key={t} className="tag editable">{t}
+              <button aria-label={`Remove tag ${t}`} disabled={busy} onClick={() => save(tags.filter((x) => x !== t))}>×</button></span>
+          ))}
+          <input className="tag-input" list="known-tags" value={draft} placeholder={tags.length ? 'Add a tag…' : 'Add a tag, e.g. p0, hold, strong DSA…'} maxLength={40}
+            onChange={(e) => setDraft(e.target.value)} onBlur={() => add(draft)}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add(draft); } }} />
+          <datalist id="known-tags">{suggestions.map((t) => <option key={t} value={t} />)}</datalist>
+        </div>
+        <div className="small muted">Press Enter to add. Saved immediately; only you (and admins) can change them.</div>
+      </section>
+
+      {!hasAny ? (
+        <section className="cd-section"><Empty icon="inbox">No assessment details for this candidate yet. An admin loads them with <b>Import now</b> in Settings &amp; imports (the assigned-candidates sheet must have this mobile number).</Empty></section>
+      ) : (
+        <>
+          <section className="cd-section">
+            <h4>Profile</h4>
+            <div className="cd-grid">
+              <div><span>Old assessment check</span><b>{val(d.oldAssessment)}</b></div>
+              <div><span>DSA offline</span><b>{val(d.dsaOffline)}</b></div>
+              <div><span>Active pool</span><b>{val(d.activePool)}</b></div>
+              <div><span>Tech stack</span><b>{val(d.techStack)}</b></div>
+              <div><span>Resume</span>{isUrl(d.resume) ? <Link href={d.resume} label="Open resume" /> : <b>{val(d.resume)}</b>}</div>
+            </div>
+          </section>
+
+          {dsa && (
+            <section className="cd-section">
+              <h4>DSA</h4>
+              <div className="cd-grid cd-featured">
+                <div><span>Verdict band</span><b>{val(dsa.verdict)}</b></div>
+                <div><span>Clearance status</span>{dsa.clearance ? <Pill label={dsa.clearance} kind={tone(dsa.clearance)} /> : <b>—</b>}</div>
+                <div><span>DSA level</span><b>{val(dsa.level)}</b></div>
+                <div><span>Overall score</span><b>{val(dsa.overall)}</b></div>
+                <div><span>Recording</span>{isUrl(dsa.recording) ? <Link href={dsa.recording} label="Watch" /> : <b>—</b>}</div>
+              </div>
+            </section>
+          )}
+
+          {buckets.length > 0 && (
+            <section className="cd-section">
+              <h4>Buckets</h4>
+              <div className="table-wrap"><table>
+                <thead><tr><th>Bucket</th><th>TR 1 score</th><th>TR 1 status</th><th>TR 2 score</th><th>TR 2 status</th></tr></thead>
+                <tbody>{buckets.map((b) => {
+                  const t1 = d.buckets[b].tr1 ?? {}, t2 = d.buckets[b].tr2 ?? {};
+                  const cell = (r: any) => (r.status ? <Pill label={r.status} kind={tone(r.status)} /> : <span className="muted">—</span>);
+                  const rec = (r: any) => (isUrl(r.recording) ? <> <a className="small" href={r.recording} target="_blank" rel="noreferrer">recording</a></> : null);
+                  return (
+                    <tr key={b}><td><b>Bucket {b}</b></td><td className="num">{val(t1.score)}</td><td>{cell(t1)}{rec(t1)}</td>
+                      <td className="num">{val(t2.score)}</td><td>{cell(t2)}{rec(t2)}</td></tr>);
+                })}</tbody>
+              </table></div>
+            </section>
+          )}
+
+          {skills.filter((s) => s !== 'dsa').length > 0 && (
+            <section className="cd-section">
+              <h4>Other skill assessments</h4>
+              <div className="table-wrap"><table>
+                <thead><tr><th>Skill</th><th>Verdict band</th><th>Clearance</th><th>Level</th><th>Score</th><th></th></tr></thead>
+                <tbody>{skills.filter((s) => s !== 'dsa').map((s) => {
+                  const k = d.skills[s];
+                  return (
+                    <tr key={s}><td><b>{SKILL_LABEL[s]}</b></td><td>{val(k.verdict)}</td>
+                      <td>{k.clearance ? <Pill label={k.clearance} kind={tone(k.clearance)} /> : <span className="muted">—</span>}</td>
+                      <td>{val(k.level)}</td><td className="num">{val(k.overall)}</td><td>{isUrl(k.recording) ? <a className="small" href={k.recording} target="_blank" rel="noreferrer">recording</a> : null}</td></tr>);
+                })}</tbody>
+              </table></div>
+            </section>
+          )}
+          <div className="small muted">From the assigned-candidates sheet · refreshed {fmtDateTime(c.detailsAt)}. Tags and notes are never overwritten by a refresh.</div>
+        </>
+      )}
+    </Modal>
+  );
+}
