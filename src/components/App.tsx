@@ -39,6 +39,8 @@ function Shell() {
   const [menu, setMenu] = useState(false);
   const [bell, setBell] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [rail, setRail] = useState(false);          // sidebar collapsed to an icon rail (desktop)
+  const [adminOpen, setAdminOpen] = useState(true); // the Admin group of the sidebar
   const [search, setSearch] = useState('');
   const [dark, setDark] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -60,6 +62,19 @@ function Shell() {
   }, []);
   useEffect(() => { if (me) load(); }, [me, load]);
   useEffect(() => { document.title = (TAB_TITLES[tab] ? TAB_TITLES[tab] + ' · ' : '') + 'PSM Dashboard'; }, [tab]);
+  useEffect(() => {
+    try { setRail(localStorage.getItem('psm-rail') === '1'); setAdminOpen(localStorage.getItem('psm-admin-open') !== '0'); } catch { /* private mode */ }
+  }, []);
+  const toggleRail = useCallback(() => setRail((r) => { try { localStorage.setItem('psm-rail', r ? '0' : '1'); } catch { /* ignore */ } return !r; }), []);
+  const toggleAdmin = () => setAdminOpen((o) => { try { localStorage.setItem('psm-admin-open', o ? '0' : '1'); } catch { /* ignore */ } return !o; });
+  useEffect(() => { // "[" collapses / expands the sidebar (not while typing)
+    const k = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key === '[' && !e.ctrlKey && !e.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName ?? '') && !t?.isContentEditable) toggleRail();
+    };
+    document.addEventListener('keydown', k);
+    return () => document.removeEventListener('keydown', k);
+  }, [toggleRail]);
   useEffect(() => {
     const on = () => setScrolled(window.scrollY > 8);
     on(); window.addEventListener('scroll', on, { passive: true });
@@ -207,7 +222,8 @@ function Shell() {
   const lastSync = parseIst(data?.lastSyncAt);
   const stale = !lastSync || Date.now() - lastSync.getTime() > 5 * 60_000;
   const navBtn = ([k, label, icon, badge]: [string, string, string, (string | number)?]) => (
-    <button key={k} className={'nav' + (tab === k ? ' active' : '')} onClick={() => go(k)}>
+    <button key={k} className={'nav' + (tab === k ? ' active' : '')} onClick={() => go(k)} title={rail ? label : undefined}
+      aria-current={tab === k ? 'page' : undefined} aria-label={rail ? label : undefined}>
       <Icon name={icon} size={18} /><span className="lbl">{label}</span>
       {badge ? <span className={'badge' + (k === 'admin-companies' ? ' badge-bad' : '')}>{badge}</span> : null}
     </button>
@@ -215,19 +231,23 @@ function Shell() {
 
   return (
     <TaskOpener.Provider value={openTask}>
-    <div className="shell">
+    <div className={'shell' + (rail ? ' rail' : '')}>
       <aside className={'side' + (menu ? ' open' : '')}>
-        <div className="brand"><span className="brand-mark">PD</span><div><b>PSM Dashboard</b><small>Placements, live</small></div></div>
+        <div className="brand"><span className="brand-mark">PD</span><div className="brand-text"><b>PSM Dashboard</b><small>Placements, live</small></div>
+          <button className="rail-toggle" onClick={toggleRail} aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'} title={(rail ? 'Expand' : 'Collapse') + ' sidebar  ['}>
+            <Icon name="chevL" size={16} /></button></div>
         {realAdmin && (
           <div className="mode-switch" role="tablist" aria-label="Workspace">
-            <button role="tab" aria-selected={!psmMode} className={!psmMode ? 'on' : ''} onClick={() => switchMode('admin')}><Icon name="shield" size={15} /> Admin</button>
-            <button role="tab" aria-selected={psmMode} className={psmMode ? 'on' : ''} onClick={() => switchMode('psm')}><Icon name="user" size={15} /> My PSM work</button>
+            <button role="tab" aria-selected={!psmMode} className={!psmMode ? 'on' : ''} onClick={() => switchMode('admin')} title="Admin workspace"><Icon name="shield" size={15} /><span>Admin</span></button>
+            <button role="tab" aria-selected={psmMode} className={psmMode ? 'on' : ''} onClick={() => switchMode('psm')} title="My PSM work"><Icon name="user" size={15} /><span>My PSM work</span></button>
           </div>
         )}
         <div className="nav-group">{psmMode ? 'My PSM work' : 'Workspace'}</div>
         {nav.map(navBtn)}
-        {isAdmin && <div className="nav-group">Admin</div>}
-        {isAdmin && adminNav.map(navBtn)}
+        {isAdmin && (
+          <button className="nav-group nav-group-btn" onClick={toggleAdmin} aria-expanded={adminOpen || tab.startsWith('admin')}>
+            <span>Admin</span><Icon name="chevD" size={14} className={adminOpen || tab.startsWith('admin') ? '' : 'rot'} /></button>)}
+        {isAdmin && (adminOpen || tab.startsWith('admin')) && <div className="nav-sub">{adminNav.map(navBtn)}</div>}
         <div className="side-foot">
           <Avatar name={me.name} />
           <div className="who"><b>{me.name}</b><span title={me.email}>{realAdmin ? (psmMode ? 'Admin · PSM view' : 'Admin') : 'PSM'} · {me.email}</span></div>
