@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ago, api, fmtDateTime } from '@/lib/client';
 import { CandidateDetailsModal } from './CandidateDetails';
 import { Icon } from './icons';
@@ -38,11 +38,31 @@ const countBy = (rows: Cand[], pick: (c: Cand) => string | undefined) => {
   return Array.from(m).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], undefined, { numeric: true }));
 };
 
+/** Makes an element end exactly at the bottom of the window (re-measured on resize and when the layout above it changes). */
+function useFillScreen<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const fit = () => {
+      const el = ref.current;
+      if (!el) return;
+      el.style.maxHeight = 'none';
+      const top = el.getBoundingClientRect().top;
+      el.style.maxHeight = Math.max(320, window.innerHeight - top - 16) + 'px';
+    };
+    fit();
+    const id = window.setInterval(fit, 500); // the header above can wrap / filters can open
+    window.addEventListener('resize', fit);
+    return () => { window.clearInterval(id); window.removeEventListener('resize', fit); };
+  });
+  return ref;
+}
+
 export function Pool({ me, psms, openHistory, onChanged }: {
   me: { email: string; role: string }; psms: { email: string; name: string; role: string }[];
   openHistory: (m: string) => void; onChanged: () => void;
 }) {
   const isAdmin = me.role === 'ADMIN';
+  const wrapRef = useFillScreen<HTMLDivElement>();
   const toast = useToast();
   const [scope, setScope] = useState(isAdmin ? 'all' : 'mine');
   const [rows, setRows] = useState<Cand[] | null>(null);
@@ -119,7 +139,7 @@ export function Pool({ me, psms, openHistory, onChanged }: {
         </section>
       )}
       {!rows ? <Empty>Loading…</Empty> : (
-        <div className="panel table-wrap pool-wrap">
+        <div className="panel table-wrap pool-wrap" ref={wrapRef}>
           <table className="pool-table">
             <thead><tr><th>Candidate</th><th>Contact</th>{scope !== 'mine' && <th>PSM</th>}<th>Tags</th><th>Companies</th><th>Notes</th><th>Updated</th><th style={{ textAlign: 'right' }}></th></tr></thead>
             <tbody>

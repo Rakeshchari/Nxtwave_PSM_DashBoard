@@ -418,7 +418,7 @@ tr.off td { color: var(--muted); }
 .btn.ghost.on { background: var(--accent-soft); color: var(--accent-2); border-color: transparent; }
 
 /* Pool table: compact rows that fit the screen; header stays put while the rows scroll */
-.pool-wrap { max-height: max(320px, calc(100vh - 235px)); overflow: auto; }
+.pool-wrap { overflow: auto; }
 .content:has(.pool-wrap) { padding-bottom: 12px; }
 .pool-table th, .pool-table td { padding: 6px 10px; }
 .pool-table .avatar { width: 28px; height: 28px; font-size: 11px; }
