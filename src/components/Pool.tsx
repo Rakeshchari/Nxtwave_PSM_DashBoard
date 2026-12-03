@@ -12,11 +12,12 @@ interface Cand {
     A: { tr1: string; tr2: string }; B: { tr1: string; tr2: string }; C: { tr1: string; tr2: string } };
 }
 
-const NO_FILTER = { old: '', bucket: '', tr1: '', tr2: '', dsaClearance: '', dsaVerdict: '', dsaLevel: '', tag: '', resume: false };
+const NO_FILTER = { psm: '', old: '', bucket: '', tr1: '', tr2: '', dsaClearance: '', dsaVerdict: '', dsaLevel: '', tag: '', resume: false };
 type PoolFilter = typeof NO_FILTER;
 
 /** Does this candidate pass the assessment filters? (TR1/TR2 look at one bucket, or at any bucket when none is chosen.) */
 function passes(c: Cand, f: PoolFilter) {
+  if (f.psm === '__none' ? !!c.psmEmail : f.psm && c.psmEmail !== f.psm) return false;
   const x = c.facets;
   const needsDetails = f.old || f.tr1 || f.tr2 || f.dsaClearance || f.dsaVerdict || f.dsaLevel || f.resume;
   if (needsDetails && !x) return false;
@@ -63,7 +64,7 @@ export function Pool({ me, psms, openHistory, onChanged }: {
   const isAdmin = me.role === 'ADMIN';
   const wrapRef = useFillScreen<HTMLDivElement>();
   const toast = useToast();
-  const [scope, setScope] = useState(isAdmin ? 'all' : 'mine');
+  const scope = isAdmin ? 'all' : 'mine';
   const [rows, setRows] = useState<Cand[] | null>(null);
   const [search, setSearch] = useState('');
   const [showRemoved, setShowRemoved] = useState(false);
@@ -108,9 +109,10 @@ export function Pool({ me, psms, openHistory, onChanged }: {
       <div className="toolbar">
         <input type="search" placeholder="Search name, mobile, email, code…" value={search} onChange={(e) => setSearch(e.target.value)} />
         {isAdmin && (
-          <select value={scope} onChange={(e) => setScope(e.target.value)}>
-            <option value="all">All pools</option><option value="unassigned">Unassigned (no PSM)</option>
-            {psmList.map((p) => <option key={p.email} value={p.email}>{p.name}&apos;s pool</option>)}
+          <select value={flt.psm} onChange={(e) => setFlt({ ...flt, psm: e.target.value })} title="Filter by PSM">
+            <option value="">All PSMs</option>
+            {psmList.map((p) => <option key={p.email} value={p.email}>{p.name} ({base.filter((c) => c.psmEmail === p.email).length})</option>)}
+            <option value="__none">Not assigned ({base.filter((c) => !c.psmEmail).length})</option>
           </select>
         )}
         <button className={'btn ghost' + (activeFilters ? ' on' : '')} onClick={() => setShowFilters(!showFilters)}>
@@ -183,7 +185,7 @@ export function Pool({ me, psms, openHistory, onChanged }: {
           </table>
         </div>
       )}
-      {editing && <CandidateForm cand={editing === 'new' ? null : editing} isAdmin={isAdmin} psms={psmList} defaultPsm={scope.includes('@') ? scope : ''}
+      {editing && <CandidateForm cand={editing === 'new' ? null : editing} isAdmin={isAdmin} psms={psmList} defaultPsm={flt.psm.includes('@') ? flt.psm : ''}
         onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); onChanged(); }} />}
       {auditFor && <AuditModal cand={auditFor} onClose={() => setAuditFor(null)} />}
       {detailFor && <CandidateDetailsModal id={detailFor.id} name={detailFor.name} onClose={() => setDetailFor(null)}
