@@ -3,7 +3,7 @@ import { createContext, useContext, useMemo, useState } from 'react';
 import { ago, fmtDate, fmtDateTime, parseIst } from '@/lib/client';
 import { DailyBars, Funnel, Ring, StackBar, type Part } from './charts';
 import { Icon } from './icons';
-import { Avatar, Empty, Person, Pill, Transition, colorFor, initials, outcomeOf } from './ui';
+import { Avatar, CountUp, Empty, Person, Pill, Transition, colorFor, initials, outcomeOf } from './ui';
 
 /** Opens a shortlisting task (Phase 2); provided by the App shell so every feed can link to a task. */
 export const TaskOpener = createContext<(key: string) => void>(() => {});
@@ -75,7 +75,7 @@ export function Overview({ data, openHistory, allScope, go, markRead, me }: Comm
         {kpis.map(([label, n, icon, tone, fn, hint]) => (
           <button key={label} className={'card kpi ' + tone} onClick={fn}>
             <div className="ico"><Icon name={icon} size={18} /></div>
-            <div className="num">{n}</div>
+            <div className="num"><CountUp value={n} /></div>
             <div className="lbl">{label}</div>
             {hint && <div className="hint">{hint}</div>}
           </button>

@@ -44,7 +44,26 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/** Animated number: counts up to `value` (instantly when the user prefers reduced motion). */
+export function CountUp({ value, ms = 700 }: { value: number; ms?: number }) {
+  const [shown, setShown] = useState(value);
+  useEffect(() => {
+    const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduce || !Number.isFinite(value)) { setShown(value); return; }
+    let raf = 0; const from = 0, t0 = performance.now();
+    const tick = (t: number) => {
+      const k = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - k, 3);
+      setShown(Math.round(from + (value - from) * e));
+      if (k < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value, ms]);
+  return <>{shown}</>;
+}
+
 export function Empty({ children, icon }: { children: ReactNode; icon?: string }) {
+  if (children === 'Loading…') return <div className="loading" role="status" aria-label="Loading"><div className="sk" /><div className="sk" /><div className="sk" /></div>;
   return <div className="empty">{icon && <Icon name={icon} size={28} />}<div>{children}</div></div>;
 }
 

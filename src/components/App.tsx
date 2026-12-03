@@ -54,6 +54,18 @@ function Shell() {
     api('GET', 'me').then((r) => { if (r.user?.role === 'ADMIN' && localStorage.getItem('psm-mode') === 'psm') setMode('psm'); setMe(r.user); }).catch(() => { window.location.href = '/login'; });
   }, []);
   useEffect(() => { if (me) load(); }, [me, load]);
+  // Pointer spotlight on cards: sets --mx/--my so the CSS glow follows the cursor (no re-render, no layout work).
+  useEffect(() => {
+    const move = (e: PointerEvent) => {
+      const el = (e.target as HTMLElement | null)?.closest?.('.kpi, .co-card, .task-card') as HTMLElement | null;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      el.style.setProperty('--mx', `${e.clientX - r.left}px`);
+      el.style.setProperty('--my', `${e.clientY - r.top}px`);
+    };
+    document.addEventListener('pointermove', move, { passive: true });
+    return () => document.removeEventListener('pointermove', move);
+  }, []);
 
   // Live updates: every 15 s ask "anything new since I loaded?"; refresh + pop-up when yes.
   useEffect(() => {
@@ -248,7 +260,7 @@ function Shell() {
           {!data && !tab.startsWith('admin') ? (
             <div className="grid kpis">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="sk" style={{ height: 118 }} />)}</div>
           ) : (
-            <>
+            <div className="page" key={mode + ':' + tab}>
               {isAdmin && tab === 'overview' && attention > 0 && (
                 <div className="alert" style={{ marginBottom: 18 }}>
                   <Icon name="shield" size={18} />
@@ -274,7 +286,7 @@ function Shell() {
               {tab === 'admin-companies' && <CompaniesAdmin onChanged={load} />}
               {tab === 'admin-settings' && <SettingsAdmin onChanged={load} />}
               {tab === 'admin-audit' && <AuditLog />}
-            </>
+            </div>
           )}
         </main>
       </div>
