@@ -143,7 +143,7 @@ function Shell() {
   const unread = data?.unreadCount || 0;
   const failing: any[] = isAdmin ? [
     ...(data?.admin?.syncHealth ?? []).filter((h: any) => /FAIL/.test(h.lastStatus || '')).map((h: any) => ({ companyId: h.companyId, company: h.company, reason: `last check failed — ${h.errors || 'see Companies & sync'}` })),
-    ...(data?.admin?.setupFailures ?? []).map((f: any) => ({ ...f, reason: `could not be set up — ${f.reason}` })),
+    ...(data?.admin?.setupFailures ?? []).map((f: any) => ({ ...f, reason: `could not be set up — ${String(f.reason).slice(0, 180)}` })),
   ] : [];
   const taskIssues: any[] = isAdmin ? data?.admin?.taskIssues ?? [] : [];
   const attention = isAdmin && data?.admin ? (data.admin.unassigned > 0 ? 1 : 0) + (data.admin.dataIssues?.length || 0) + failing.length + taskIssues.length : 0;

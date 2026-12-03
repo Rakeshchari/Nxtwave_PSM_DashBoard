@@ -66,8 +66,11 @@ export async function getDashboard(caller: Caller, viewAs?: string | null) {
     data.admin.taskIssues = (await q(
       `select company_name, job_id, assigned_psm from psm_tracker.tasks where present = true and not ignored and psm_email is null and assigned_psm <> '' order by company_name`)).rows
       .map((r) => ({ company: r.company_name || r.job_id, psm: r.assigned_psm }));
+    // Companies once imported from the internal sheet are paused (only Company Sheet Links are watched): not "attention".
+    const legacy = new Set((await q(`select id from psm_tracker.companies where created_by = 'main-sheet-import'`)).rows.map((r) => r.id));
+    if (Array.isArray(data.admin.syncHealth)) data.admin.syncHealth = data.admin.syncHealth.filter((h: any) => !legacy.has(h.companyId));
     data.admin.setupFailures = companies
-      .filter((c) => /^FAILED/i.test(String(c.Auto_Setup ?? '')))
+      .filter((c) => !legacy.has(c.Company_ID) && /^FAILED/i.test(String(c.Auto_Setup ?? '')))
       .map((c) => ({ companyId: c.Company_ID, company: c.Company_Name, reason: String(c.Auto_Setup).replace(/^FAILED:\s*/i, '') }));
   }
   return data;
