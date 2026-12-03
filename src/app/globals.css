@@ -712,3 +712,7 @@ tbody tr:nth-child(n+2) { animation-delay: .02s; } tbody tr:nth-child(n+5) { ani
 .brand-text b, .brand-text small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brand-text b { font-size: 15px; }
 @media (min-width: 861px) { .shell.rail .nav-group:not(.nav-group-btn) { display: none; } }
+
+/* hamburger: phones only (the desktop sidebar is always visible and has its own collapse arrow) */
+.btn.menu-btn { display: none; }
+@media (max-width: 860px) { .btn.menu-btn { display: inline-flex; } }
