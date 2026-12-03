@@ -119,9 +119,9 @@ export function Pool({ me, psms, openHistory, onChanged }: {
         </section>
       )}
       {!rows ? <Empty>Loading…</Empty> : (
-        <div className="panel table-wrap">
-          <table>
-            <thead><tr><th>Candidate</th><th>Contact</th>{scope !== 'mine' && <th>PSM</th>}<th>Tags</th><th>Companies</th><th>Notes</th><th>Updated</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+        <div className="panel table-wrap pool-wrap">
+          <table className="pool-table">
+            <thead><tr><th>Candidate</th><th>Contact</th>{scope !== 'mine' && <th>PSM</th>}<th>Tags</th><th>Companies</th><th>Notes</th><th>Updated</th><th style={{ textAlign: 'right' }}></th></tr></thead>
             <tbody>
               {shown.map((c) => (
                 <tr key={c.id} className={c.active ? '' : 'off'}>
@@ -131,7 +131,7 @@ export function Pool({ me, psms, openHistory, onChanged }: {
                   <td><div className="tags">{c.tags.length ? c.tags.slice(0, 3).map((t) => <span key={t} className="tag">{t}</span>) : <span className="muted">—</span>}{c.tags.length > 3 ? <span className="small muted">+{c.tags.length - 3}</span> : null}</div></td>
                   <td className="num">{c.applications ? <button className="link" onClick={() => openHistory(c.mobile)}>{c.applications}</button> : '0'}</td>
                   <td className="small cell-clip" title={c.notes || ''}>{c.notes || <span className="muted">—</span>}</td>
-                  <td className="small muted" style={{ whiteSpace: 'nowrap' }} title={[c.updatedAt ? fmtDateTime(c.updatedAt) : '', c.updatedBy || ''].filter(Boolean).join(' · ')}>{c.updatedAt ? ago(c.updatedAt) : '—'}{c.updatedBy ? <div className="cell-clip">{String(c.updatedBy).split('@')[0]}</div> : null}</td>
+                  <td className="small muted" style={{ whiteSpace: 'nowrap' }} title={[c.updatedAt ? fmtDateTime(c.updatedAt) : '', c.updatedBy || ''].filter(Boolean).join(' · ')}>{c.updatedAt ? ago(c.updatedAt) : '—'}</td>
                   <td><div className="row-actions">
                     {c.active ? (
                       <>
