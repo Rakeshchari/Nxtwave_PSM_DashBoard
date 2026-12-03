@@ -221,7 +221,7 @@ export function companyNeedsRead(cfg: Row, modifiedAt: string, lost = false): bo
 
 export async function runSync(opts: { mode: 'quick' | 'full'; companyId?: string; src?: SheetSource }): Promise<SyncResult> {
   const src = opts.src ?? (await withAccountFallback(sheetSource()));
-  const lease = await acquireLease(15 * 60);
+  const lease = await acquireLease(3 * 60);
   const empty: SyncResult = { status: ST.SKIPPED_LOCKED, companies: [], unchanged: 0, forcedFullRead: false, imported: [], onboarded: [], setupErrors: [] };
   if (!lease) return empty;
   try {
