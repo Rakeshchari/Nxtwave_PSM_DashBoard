@@ -113,6 +113,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
   if (a === 'pool') {
     if (!b && m === 'GET') return ok({ candidates: await pool.listPool(me, req.query.get('scope') ?? 'mine') });
     if (!b && m === 'POST') return ok({ candidate: await pool.addCandidate(me, body) });
+    if (b === 'mobile' && c && m === 'GET') return ok({ candidate: await pool.candidateDetailsByMobile(me, decodeURIComponent(c)) });
     const id = Number(b);
     if (!Number.isInteger(id) || id <= 0) throw badRequest('Invalid candidate.');
     if (c === 'audit' && m === 'GET') return ok({ audit: await pool.candidateAudit(me, id) });

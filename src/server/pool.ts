@@ -112,6 +112,15 @@ export function parseTags(v: unknown): string[] {
 
 function parseDetails(v: unknown) { try { return JSON.parse(typeof v === 'string' ? v : '{}') ?? {}; } catch { return {}; } }
 
+/** Same as candidateDetails, found by mobile number (the company-history window only knows the mobile). */
+export async function candidateDetailsByMobile(caller: Caller, mobileInput: string) {
+  const mobile = normalizeMobile(mobileInput).value;
+  if (!mobile) throw badRequest('Invalid mobile number.');
+  const r = await q(`select id from psm_tracker.candidates where mobile = $1`, [mobile]);
+  if (!r.rows[0]) throw notFound('This candidate is not in a PSM pool.');
+  return candidateDetails(caller, Number(r.rows[0].id));
+}
+
 /** One candidate with the assessment details from the sheet. Only the owner PSM (or an admin) may open it. */
 export async function candidateDetails(caller: Caller, id: number) {
   const row = await getCandidate(id);

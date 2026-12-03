@@ -105,3 +105,17 @@ test('import loads details and seeds tags; the mentor edits tags; a re-import re
   const bala = (await w.api('psm2@example.com', 'GET', 'pool')).body as any;
   assert.deepEqual(bala.candidates.find((c: any) => c.name === 'Bala').tags, []);
 });
+
+test('the company-history window finds details by mobile; another PSM is refused; a candidate in no pool says so', async () => {
+  const w = await world();
+  w.src.add(SHEET_ID, [{ title: 'Pool', values: SHEET }]);
+  await w.sql(`insert into psm_tracker.settings (key, value) values ('assignment_sheet_id', $1), ('assignment_sheet_tab', 'Pool')`, [SHEET_ID]);
+  await w.api('admin@example.com', 'POST', 'admin/import/assignments', {});
+  const mine = await w.api('psm1@example.com', 'GET', 'pool/mobile/9111111111');
+  assert.equal(mine.status, 200);
+  assert.equal((mine.body as any).candidate.name, 'Asha');
+  assert.equal((mine.body as any).candidate.details.skills.dsa.clearance, 'Cleared');
+  assert.equal((await w.api('psm2@example.com', 'GET', 'pool/mobile/9111111111')).status, 403);
+  assert.equal((await w.api('psm1@example.com', 'GET', 'pool/mobile/9000000000')).status, 404);
+  assert.equal((await w.api('psm1@example.com', 'GET', 'pool/mobile/abc')).status, 400);
+});

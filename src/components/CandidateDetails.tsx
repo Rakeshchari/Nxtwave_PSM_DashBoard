@@ -14,22 +14,29 @@ function Link({ href, label }: { href?: string; label: string }) {
 const val = (v?: string) => (v ? v : <span className="muted">—</span>);
 const tone = (s?: string) => (/^(clear|pass|selected|yes|cleared)/i.test(s || '') ? 'Selected' : /(not|fail|reject|no)/i.test(s || '') ? 'Rejected' : undefined);
 
-export function CandidateDetailsModal({ id, name, knownTags, onClose, onTags }: {
-  id: number; name: string; knownTags: string[]; onClose: () => void; onTags: (id: number, tags: string[]) => void;
+/**
+ * The details + tags of one candidate. `source` is the API path: `pool/<id>` or `pool/mobile/<mobile>`.
+ * compact = no name header (used inside the company-history window, which has its own).
+ * If the candidate is not in the caller's pool the server refuses; then nothing is shown (onMissing is called).
+ */
+export function CandidateInfo({ source, knownTags = [], onTags, compact, onMissing }: {
+  source: string; knownTags?: string[]; onTags?: (id: number, tags: string[]) => void; compact?: boolean; onMissing?: (msg: string) => void;
 }) {
   const toast = useToast();
   const [c, setC] = useState<any>(null);
   const [tags, setTags] = useState<string[]>([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  const [missing, setMissing] = useState('');
   useEffect(() => {
-    api('GET', `pool/${id}`).then((r) => { setC(r.candidate); setTags(r.candidate.tags); }).catch((e) => { toast(e.message, true); onClose(); });
+    setC(null); setMissing('');
+    api('GET', source).then((r) => { setC(r.candidate); setTags(r.candidate.tags); }).catch((e) => { setMissing(e.message); onMissing?.(e.message); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [source]);
 
   async function save(next: string[]) {
     setBusy(true);
-    try { const r = await api('PATCH', `pool/${id}`, { action: 'tags', tags: next }); setTags(r.tags); onTags(id, r.tags); }
+    try { const r = await api('PATCH', `pool/${c.id}`, { action: 'tags', tags: next }); setTags(r.tags); onTags?.(c.id, r.tags); }
     catch (e: any) { toast(e.message, true); }
     setBusy(false);
   }
@@ -40,24 +47,27 @@ export function CandidateDetailsModal({ id, name, knownTags, onClose, onTags }: 
     save([...tags, ...parts.filter((p) => !tags.some((t) => t.toLowerCase() === p.toLowerCase()))]);
   }
 
-  if (!c) return <Modal onClose={onClose}><Empty>Loading…</Empty></Modal>;
+  if (missing) return compact ? <div className="small muted">No assessment details or tags: {missing}</div> : null;
+  if (!c) return <Empty>Loading…</Empty>;
   const d = c.details ?? {};
   const buckets = ['A', 'B', 'C'].filter((b) => d.buckets?.[b]);
   const skills = SKILL_ORDER.filter((s) => d.skills?.[s]);
   const dsa = d.skills?.dsa;
   const suggestions = knownTags.filter((t) => !tags.some((x) => x.toLowerCase() === t.toLowerCase())).slice(0, 12);
   const hasAny = !!c.detailsAt;
+  const listId = 'known-tags-' + c.id;
 
   return (
-    <Modal onClose={onClose}>
-      <div className="task-head">
-        <div>
-          <h2 style={{ margin: 0 }}>{c.name}</h2>
-          <div className="muted small">{[c.mobile, c.email, c.psmName && `PSM ${c.psmName}`, d.yog && `YOG ${d.yog}`, d.uid && `UID ${d.uid}`].filter(Boolean).join(' · ')}</div>
+    <>
+      {!compact && (
+        <div className="task-head">
+          <div>
+            <h2 style={{ margin: 0 }}>{c.name}</h2>
+            <div className="muted small">{[c.mobile, c.email, c.psmName && `PSM ${c.psmName}`, d.yog && `YOG ${d.yog}`, d.uid && `UID ${d.uid}`].filter(Boolean).join(' · ')}</div>
+          </div>
+          {d.oldAssessment ? <Pill label={d.oldAssessment} kind="InProgress" /> : null}
         </div>
-        {d.oldAssessment ? <Pill label={d.oldAssessment} kind="InProgress" /> : null}
-      </div>
-
+      )}
       <section className="cd-section">
         <h4>Tags <span className="muted" style={{ textTransform: 'none', letterSpacing: 0 }}>— your own, type anything</span></h4>
         <div className="tags">
@@ -65,10 +75,10 @@ export function CandidateDetailsModal({ id, name, knownTags, onClose, onTags }: 
             <span key={t} className="tag editable">{t}
               <button aria-label={`Remove tag ${t}`} disabled={busy} onClick={() => save(tags.filter((x) => x !== t))}>×</button></span>
           ))}
-          <input className="tag-input" list="known-tags" value={draft} placeholder={tags.length ? 'Add a tag…' : 'Add a tag, e.g. p0, hold, strong DSA…'} maxLength={40}
+          <input className="tag-input" list={listId} value={draft} placeholder={tags.length ? 'Add a tag…' : 'Add a tag, e.g. p0, hold, strong DSA…'} maxLength={40}
             onChange={(e) => setDraft(e.target.value)} onBlur={() => add(draft)}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add(draft); } }} />
-          <datalist id="known-tags">{suggestions.map((t) => <option key={t} value={t} />)}</datalist>
+          <datalist id={listId}>{suggestions.map((t) => <option key={t} value={t} />)}</datalist>
         </div>
         <div className="small muted">Press Enter to add. Saved immediately; only you (and admins) can change them.</div>
       </section>
@@ -136,6 +146,17 @@ export function CandidateDetailsModal({ id, name, knownTags, onClose, onTags }: 
           <div className="small muted">From the assigned-candidates sheet · refreshed {fmtDateTime(c.detailsAt)}. Tags and notes are never overwritten by a refresh.</div>
         </>
       )}
+    </>
+  );
+}
+
+export function CandidateDetailsModal({ id, knownTags, onClose, onTags }: {
+  id: number; name?: string; knownTags: string[]; onClose: () => void; onTags: (id: number, tags: string[]) => void;
+}) {
+  const toast = useToast();
+  return (
+    <Modal onClose={onClose}>
+      <CandidateInfo source={`pool/${id}`} knownTags={knownTags} onTags={onTags} onMissing={(m) => { toast(m, true); onClose(); }} />
     </Modal>
   );
 }

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { api, fmtDate, fmtDateTime } from '@/lib/client';
+import { CandidateInfo } from './CandidateDetails';
 import { Icon } from './icons';
 import { Avatar, Modal, Pill, Skeleton, Transition } from './ui';
 
@@ -43,6 +44,8 @@ export function HistoryModal({ mobile, onClose }: { mobile: string; onClose: () 
               <div className="small muted">Owner (PSM)</div><b>{h.candidate.owner || 'Unassigned'}</b>
             </div>
           </div>
+          <div className="cd-wrap"><CandidateInfo source={`pool/mobile/${encodeURIComponent(mobile)}`} compact /></div>
+          <h2 style={{ fontSize: 14, margin: '22px 0 8px' }}>Company progress</h2>
           {!h.applications.length && <div className="empty"><Icon name="building" size={28} />No company activity yet. It appears here as soon as this candidate shows up in a monitored company sheet.</div>}
           {h.applications.map((a: any) => {
             const steps = a.progression?.length > 1
