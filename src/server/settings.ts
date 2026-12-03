@@ -24,6 +24,8 @@ export const S = {
   GOOGLE_WRITER: 'google_writer',
   TASK_BASELINE_PENDING: 'task_baseline_pending',
   TASK_LAST_ROW: 'task_last_row',
+  COMPANY_FROM_MONTH: 'company_from_month',
+  COMPANY_TABS_AT: 'company_tabs_at',
 } as const;
 
 export async function getSetting(key: string, db: Q = { query: q } as Q): Promise<string> {

@@ -18,6 +18,7 @@ import { q, tx, type Q } from './db';
 import { ACTIVITY, ALIAS, COMPANY, NOTIFICATION, SNAPSHOT, fromDb, insertSql, studentFromDb, toDb } from './mappers';
 import { S, acquireLease, ensureDefaults, getSetting, releaseLease, setSetting } from './settings';
 import { sheetSource, SheetAccessError, type SheetSource } from './sheets';
+import { withAccountFallback } from './fallback-source';
 
 export interface CompanyRun {
   companyId: string; companyName: string; status: string; records: number; ignored: number;
@@ -70,71 +71,85 @@ async function nextCompanyNumber(): Promise<number> {
   return r.rows.reduce((m, x) => Math.max(m, parseIdNumber(x.id, CONFIG.ID.COMPANY_PREFIX)), 0) + 1;
 }
 
-// ------------------------------------------------------------------ company setup
+// ------------------------------------------------------------------ company sheets (Company Sheet Link only)
 
-/** Imports new rows from the Main Spreadsheet, only when it changed since the last import. */
-export async function importFromMainSheet(src: SheetSource, force = false): Promise<string[]> {
-  const mainId = await getSetting(S.MAIN_SPREADSHEET_ID);
-  const tab = await getSetting(S.MAIN_SHEET_NAME);
-  if (!mainId || !tab) return [];
-  let modified = '';
-  try { modified = await src.modifiedAt(mainId); } catch { /* unknown: import anyway (it is idempotent) */ }
-  const last = await getSetting(S.MAIN_LAST_MODIFIED);
-  if (!force && modified && last && modified <= last) return [];
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const monthIndex = (v: unknown) => MONTHS.findIndex((m) => cellText(v).toLowerCase().startsWith(m.toLowerCase()));
+/** The CRP Month window: the chosen month and the three after it (Dec → Dec, Jan, Feb, Mar). Earlier months are history. */
+export const monthInWindow = (cell: unknown, from: string) => {
+  const m = monthIndex(cell), s = monthIndex(from);
+  return m >= 0 && s >= 0 && (m - s + 12) % 12 <= 3;
+};
+const failedTabs = new Map<string, number>();
 
+/**
+ * Companies come ONLY from the "Company Sheet Link" column of the Main Spreadsheet (never the internal sheet), and only
+ * for rows whose CRP Month is in the window. Every tab of that file is a batch / JD: each tab whose columns can be read
+ * becomes its own monitored company ("Batch 2" tab → its own application per candidate). New tabs are picked up on every
+ * pass; tabs that cannot be read yet (empty, raw applicant lists) are skipped and tried again later. Nothing is written
+ * to any sheet.
+ */
+export async function syncCompanySheets(src: SheetSource, force = false): Promise<{ lines: string[]; errors: string[] }> {
+  const out = { lines: [] as string[], errors: [] as string[] };
+  const mainId = await getSetting(S.MAIN_SPREADSHEET_ID), tab = await getSetting(S.MAIN_SHEET_NAME);
+  if (!mainId || !tab) return out;
+  const last = await getSetting(S.COMPANY_TABS_AT);
+  const now = formatTimestamp();
+  if (!force && last && Date.now() - Date.parse(last.replace(' ', 'T') + '+05:30') < 5 * 60_000) return out;
+
+  const from = (await getSetting(S.COMPANY_FROM_MONTH)) || 'Dec';
   const values = await src.values(mainId, tab);
   const links = await src.hyperlinks(mainId, tab).catch(() => [] as string[][]);
-  const existing = await loadCompanies();
-  const fromMain = new Set((await q(`select id from psm_tracker.companies where created_by = 'main-sheet-import'`)).rows.map((r) => r.id));
-  const now = formatTimestamp();
-  // Plan every row (no de-duplication against the portal), then match each row to a company the Main
-  // Spreadsheet created before: same JOB ID, or same name + role when the row has no JOB ID.
-  const plan = planMainSheetImport(values, (r, c) => links[r]?.[c] ?? '', [], 1, now);
   const norm = (v: unknown) => cellText(v).toLowerCase().replace(/\s+/g, ' ');
-  const gidOf = (c: Row) => (parseSheetLink(c.Internal_Sheet_Link).id ? parseSheetLink(c.Internal_Sheet_Link) : parseSheetLink(c.Company_Sheet_Link)).gid
-    || ((cellText(c.Notes).match(/gid=(\d+)/) ?? [])[1] ?? '');
-  const claimed = new Set<string>();
-  const sameCompany = (e: Row, c: Row) => !claimed.has(e.Company_ID) && fromMain.has(e.Company_ID) && (norm(c.JOB_ID)
-    ? norm(e.JOB_ID) === norm(c.JOB_ID)
-    : !norm(e.JOB_ID) && norm(e.Company_Name) === norm(c.Company_Name) && norm(e.Role) === norm(c.Role));
-  // First pass: rows still pointing at the same sheet + tab keep their company. Without it, two rows with the same
-  // key (e.g. same name + role, no JOB ID, different tabs) swapped links when the Main Spreadsheet was re-sorted.
-  const matched = new Map<Row, Row>();
-  for (const c of plan.configs) {
-    const e = existing.find((x) => sameCompany(x, c) && cellText(x.Spreadsheet_ID) === c.Spreadsheet_ID && gidOf(x) === c._gid);
-    if (e) { claimed.add(e.Company_ID); matched.set(c, e); }
-  }
+  const hr = values.findIndex((r) => r.some((c) => norm(c) === 'company name'));
+  if (hr < 0) { out.errors.push('Main Spreadsheet: no "Company Name" header row'); return out; }
+  const col = (...names: string[]) => values[hr].findIndex((c) => names.includes(norm(c)));
+  const C = { name: col('company name'), role: col('role', 'job role', 'designation'), job: col('job id', 'jobid'), month: col('crp month'), link: col('company sheet link', 'company sheet') };
+  if (C.month < 0 || C.link < 0) { out.errors.push('Main Spreadsheet needs "CRP Month" and "Company Sheet Link" columns'); return out; }
+
+  const aliasIdx = await loadAliasIndex();
+  const existing = await loadCompanies();
   let nextNum = await nextCompanyNumber(), added = 0;
-  const lines: string[] = [];
-  for (const c of plan.configs) {
-    const gid = c._gid;
-    delete c._gid;
-    const same = matched.get(c) ?? existing.find((e) => sameCompany(e, c));
-    if (same) {
-      claimed.add(same.Company_ID);
-      // The link was corrected in the Main Spreadsheet → follow it and set the company up again
-      // (its snapshots stay, so statuses already notified are not notified twice).
-      if (cellText(same.Spreadsheet_ID) === c.Spreadsheet_ID && gidOf(same) === gid) continue;
-      // managed by hand (auto-setup OFF, or the link was set by an admin): never touched
-      if (/^OFF$/i.test(cellText(same.Auto_Setup)) || /\[link set by admin\]/.test(cellText(same.Notes))) continue;
-      const notes = cellText(same.Notes).replace(/\s*gid=\d+/g, '').replace(/\s*Link changed in the Main Spreadsheet[^.]*\./g, '');
-      await saveCompany(same, {
-        Spreadsheet_ID: c.Spreadsheet_ID, Internal_Sheet_Link: c.Internal_Sheet_Link, Company_Sheet_Link: c.Company_Sheet_Link,
-        Sheet_Name: '', Source_Type: '', Monitoring_Enabled: 'FALSE', Auto_Setup: '', Source_Modified_At: '',
-        Notes: `${notes} Link changed in the Main Spreadsheet ${now} (was ${cellText(same.Spreadsheet_ID) || 'blank'}).${gid ? ` gid=${gid}` : ''}`.trim(),
+  for (let i = hr + 1; i < values.length; i++) {
+    const row = values[i];
+    const name = cellText(row[C.name]);
+    if (!name || !monthInWindow(row[C.month], from)) continue;
+    const text = cellText(row[C.link]);
+    const link = /spreadsheets\/d\//.test(text) ? text : (links[i]?.[C.link] || text);
+    const id = parseSheetLink(link).id;
+    if (!id) continue;
+    const role = C.role >= 0 ? cellText(row[C.role]) : '', job = C.job >= 0 ? cellText(row[C.job]) : '';
+    let tabs;
+    try { tabs = await src.tabs(id); } catch (e: any) { out.errors.push(`${name}: ${e.message}`); continue; }
+    for (const t of tabs) {
+      if (existing.some((c) => cellText(c.Spreadsheet_ID) === id && cellText(c.Sheet_Name) === t.title)) continue;
+      const fk = id + '|' + t.title;
+      if (!force && Date.now() - (failedTabs.get(fk) ?? 0) < 30 * 60_000) continue;
+      const cfg: Row = { Company_Name: name, Role: role, JOB_ID: job, Spreadsheet_ID: id, Sheet_Name: t.title };
+      let d;
+      try { d = detectCompanyFormat(await src.values(id, t.title), cfg, aliasIdx); }
+      catch (e: any) { failedTabs.set(fk, Date.now()); out.lines.push(`${name}: tab "${t.title}" skipped (${String(e.message).slice(0, 90)})`); continue; }
+      const cid = formatId(CONFIG.ID.COMPANY_PREFIX, nextNum++);
+      const fields = toDb(COMPANY, {
+        Company_ID: cid, Company_Name: name, Role: tabs.length > 1 ? `${role} · ${t.title}`.trim() : role, JOB_ID: job,
+        Spreadsheet_ID: id, Sheet_Name: t.title, Source_Type: d.sourceType, Monitoring_Enabled: 'TRUE',
+        Company_Sheet_Link: link, Internal_Sheet_Link: '',
+        Auto_Setup: `DONE ${now} — ${d.sourceType}: ${d.mapping.stages.map((s: any) => s.stage).join(', ')}`,
+        Notes: `From the Company Sheet Link (CRP Month ${cellText(row[C.month])}), tab "${t.title}".`,
       });
-      lines.push(`${same.Company_Name}: sheet link changed in the Main Spreadsheet — set up again`);
-      continue;
+      const [sql, params] = insertSql('companies', { ...fields, created_by: 'company-sheet-sync' }, 'on conflict (id) do nothing');
+      await q(sql, params);
+      existing.push({ ...cfg, Company_ID: cid });
+      added++;
+      out.lines.push(`${name}: monitoring tab "${t.title}" (${d.sourceType})`);
     }
-    const row = toDb(COMPANY, { ...c, Company_ID: formatId(CONFIG.ID.COMPANY_PREFIX, nextNum++), Notes: `${c.Notes}${gid ? ` gid=${gid}` : ''}` });
-    const [sql, params] = insertSql('companies', { ...row, created_by: 'main-sheet-import' }, 'on conflict (id) do nothing');
-    await q(sql, params);
-    added++;
   }
-  await setSetting(S.MAIN_LAST_MODIFIED, modified || now);
-  if (added) lines.unshift(`Imported ${added} new compan${added === 1 ? 'y' : 'ies'} from the Main Spreadsheet`);
-  return lines;
+  await setSetting(S.COMPANY_TABS_AT, now);
+  if (added) out.lines.unshift(`Now monitoring ${added} company sheet tab${added === 1 ? '' : 's'}`);
+  return out;
 }
+
+// ------------------------------------------------------------------ company setup (companies an admin adds by hand)
 
 /**
  * Sets up new companies automatically: monitoring off, Source_Type blank, Auto_Setup not OFF.
@@ -142,7 +157,9 @@ export async function importFromMainSheet(src: SheetSource, force = false): Prom
  * Admin-configured or paused rows (Source_Type set) are never touched.
  */
 export async function onboardNewCompanies(src: SheetSource): Promise<string[]> {
-  const companies = await loadCompanies();
+  // Companies once imported from the internal sheet are paused for good: only Company Sheet Links are watched now.
+  const legacy = new Set((await q(`select id from psm_tracker.companies where created_by = 'main-sheet-import'`)).rows.map((r) => r.id));
+  const companies = (await loadCompanies()).filter((c) => !legacy.has(c.Company_ID));
   const aliasIdx = await loadAliasIndex();
   const now = formatTimestamp();
   const done: string[] = [];
@@ -203,7 +220,7 @@ export function companyNeedsRead(cfg: Row, modifiedAt: string, lost = false): bo
 }
 
 export async function runSync(opts: { mode: 'quick' | 'full'; companyId?: string; src?: SheetSource }): Promise<SyncResult> {
-  const src = opts.src ?? sheetSource();
+  const src = opts.src ?? (await withAccountFallback(sheetSource()));
   const lease = await acquireLease(15 * 60);
   const empty: SyncResult = { status: ST.SKIPPED_LOCKED, companies: [], unchanged: 0, forcedFullRead: false, imported: [], onboarded: [], setupErrors: [] };
   if (!lease) return empty;
@@ -211,9 +228,13 @@ export async function runSync(opts: { mode: 'quick' | 'full'; companyId?: string
     await ensureDefaults();
     const result: SyncResult = { ...empty, status: 'COMPLETED' };
     if (!opts.companyId) {
-      try { result.imported = await importFromMainSheet(src); } catch (e: any) { result.setupErrors.push('Main Spreadsheet import: ' + e.message); }
+      try {
+        const r = await syncCompanySheets(src, opts.mode === 'full');
+        result.onboarded = r.lines;
+        result.setupErrors.push(...r.errors);
+      } catch (e: any) { result.setupErrors.push('Company sheets: ' + e.message); }
       if (CONFIG.AUTO_ENABLE_NEW_COMPANIES) {
-        try { result.onboarded = await onboardNewCompanies(src); } catch (e: any) { result.setupErrors.push('Auto-setup: ' + e.message); }
+        try { result.onboarded.push(...(await onboardNewCompanies(src))); } catch (e: any) { result.setupErrors.push('Auto-setup: ' + e.message); }
       }
       // Phase 2: the PSM task sheet (new companies → notify the picked PSM; pending write-backs retried).
       const { syncTasks } = await import('./tasks');
@@ -230,7 +251,10 @@ export async function runSync(opts: { mode: 'quick' | 'full'; companyId?: string
     const runId = 'RUN-' + formatTimestamp().replace(/\D/g, '');
     result.runId = runId;
 
-    const companies = (await loadCompanies()).filter((c) => (opts.companyId ? c.Company_ID === opts.companyId : c.Monitoring_Enabled === 'TRUE'));
+    // Companies once imported from the internal sheet are no longer read (only Company Sheet Links are watched).
+    const legacy = new Set((await q(`select id from psm_tracker.companies where created_by = 'main-sheet-import'`)).rows.map((r) => r.id));
+    const companies = (await loadCompanies()).filter((c) => !legacy.has(c.Company_ID)
+      && (opts.companyId ? c.Company_ID === opts.companyId : c.Monitoring_Enabled === 'TRUE'));
     if (opts.companyId && !companies.length) throw new Error(`Company ${opts.companyId} not found`);
 
     // Drive metadata for all companies in parallel (cheap), then read only what is needed.

@@ -375,56 +375,6 @@ test('a tab renamed: the company fails with the tab list (others sync); fixed by
   assert.deepEqual(await counts(w), before);
 });
 
-// ================================================================== Main Spreadsheet
-const MAIN = 'edge_main_sheet_000000000000000000000000';
-const MAIN_HEADER = ['Company Name', 'Role', 'JOB ID', 'Internal sheet Link', 'Company Sheet Link'];
-const sheetLink = (id: string, gid = '0') => `https://docs.google.com/spreadsheets/d/${id}/edit#gid=${gid}`;
-
-async function mainWorld() {
-  const w = await world();
-  await w.sql(`delete from psm_tracker.companies`);
-  await w.sql(`insert into psm_tracker.settings (key, value) values ('main_spreadsheet_id', $1), ('main_sheet_name', 'Sheet1')`, [MAIN]);
-  return w;
-}
-
-test('Main Spreadsheet: duplicate rows give one company, a row without a link is skipped, a removed row keeps its company', async () => {
-  const w = await mainWorld();
-  const F = 'edge_company_file_0000000000000000000000';
-  w.src.add(F, [{ title: 'Sheet1', values: [HEADER_A, rowA('Rakesh', '9876500001', 'Selected')] }]);
-  w.src.add(MAIN, [{ title: 'Sheet1', values: [MAIN_HEADER,
-    ['DupCo', 'SDE', 'job-d', sheetLink(F), ''], ['DupCo', 'SDE', 'job-d', sheetLink(F), ''],
-    ['NoLinkCo', 'QA', 'job-n', '', ''], []] }]);
-  await runSync({ mode: 'quick' });
-  const cos = await w.sql(`select id, name, enabled from psm_tracker.companies order by id`);
-  assert.deepEqual(cos.map((c) => [c.name, c.enabled]), [['DupCo', true]]);
-  assert.deepEqual((await notes(w, '9876500001', null)).map((n) => n.company_name), ['DupCo']);
-
-  w.at(10); w.edit(MAIN, 'Sheet1', [MAIN_HEADER]);
-  w.at(11); w.edit(F, 'Sheet1', [HEADER_A, rowA('Rakesh', '9876500001', 'Selected', 'Selected')]);
-  w.at(12); await runSync({ mode: 'quick' });
-  assert.deepEqual((await w.sql(`select name, enabled from psm_tracker.companies`)).map((c) => [c.name, c.enabled]), [['DupCo', true]]);
-  assert.equal((await notes(w, '9876500001', 'DupCo')).length, 2, 'still monitored after its Main row was removed');
-});
-
-test('Main Spreadsheet: two rows with the same name and role (no JOB ID) on different tabs keep their own sheet when the rows are reordered', async () => {
-  const w = await mainWorld();
-  const F = 'edge_two_tab_file_0000000000000000000000';
-  w.src.add(F, [{ title: 'Batch 1', values: [HEADER_A, rowA('Rakesh', '9876500001', 'Selected')] },
-    { title: 'Batch 2', values: [HEADER_A, rowA('Rahul', '9876500003', 'Selected')] }]);
-  const r1 = ['SameCo', 'SDE', '', sheetLink(F, '0'), ''], r2 = ['SameCo', 'SDE', '', sheetLink(F, '1'), ''];
-  w.src.add(MAIN, [{ title: 'Sheet1', values: [MAIN_HEADER, r1, r2] }]);
-  await runSync({ mode: 'quick' });
-  const before = await w.sql(`select id, sheet_name, enabled from psm_tracker.companies order by id`);
-  assert.deepEqual(before.map((c) => [c.sheet_name, c.enabled]), [['Batch 1', true], ['Batch 2', true]]);
-  const n0 = await counts(w);
-
-  w.at(10); w.edit(MAIN, 'Sheet1', [MAIN_HEADER, r2, r1]); // someone sorted the Main Spreadsheet
-  w.at(11); const r = await runSync({ mode: 'quick' });
-  assert.deepEqual(r.imported, []);
-  assert.deepEqual(await w.sql(`select id, sheet_name, enabled from psm_tracker.companies order by id`), before);
-  assert.deepEqual(await counts(w), n0);
-});
-
 // ================================================================== concurrency
 test('quick then full (and both at once) on the same data: no duplicates', async () => {
   const w = await world();

@@ -86,27 +86,6 @@ test('two syncs at the same time: the second is skipped (database lease)', async
   assert.deepEqual([r1.status, r2.status].sort(), ['COMPLETED', 'SKIPPED_LOCKED']);
 });
 
-test('a new company row in the Main Spreadsheet is imported, set up and notified in one check', async () => {
-  const w = await world();
-  await runSync({ mode: 'quick' });
-  const MAIN = 'main_sheet_00000000000000000000000000000';
-  const NEW = 'newco_sheet_0000000000000000000000000000';
-  w.src.add(NEW, [{ title: 'Sheet1', values: [['Full Name', 'Mobile Number', 'Resume Shortlisted', 'TR Round 1', 'MR Round'],
-    ['Suresh K', '9876500002', 'Yes', 'Selected', ''], ['Stranger', '9111122222', 'Yes', '', '']] }]);
-  w.src.add(MAIN, [{ title: 'Sheet1', values: [['Company Name', 'Role', 'JOB ID', 'Internal sheet Link', 'Company Sheet Link'],
-    ['NewCo', 'SDE', 'JOB-N1', `https://docs.google.com/spreadsheets/d/${NEW}/edit#gid=0`, '']] }]);
-  await w.sql(`insert into psm_tracker.settings (key, value) values ('main_spreadsheet_id', $1), ('main_sheet_name', 'Sheet1')`, [MAIN]);
-  w.at(5);
-  const r = await runSync({ mode: 'quick' });
-  const c = (await w.sql(`select id, sheet_name, source_type, enabled, auto_setup from psm_tracker.companies where name = 'NewCo'`))[0];
-  assert.deepEqual([c.id, c.sheet_name, c.source_type, c.enabled], ['CMP-0003', 'Sheet1', 'MULTI_STAGE', true]);
-  assert.match(c.auto_setup, /^DONE .* MULTI_STAGE: Resume Shortlisted, TR1, MR$/);
-  assert.equal(r.onboarded.length, 1);
-  const n = await w.sql(`select stage_name, new_status, psm_email from psm_tracker.notifications where company_name = 'NewCo' order by stage_name`);
-  assert.deepEqual(n, [{ stage_name: 'Resume Shortlisted', new_status: 'Yes', psm_email: 'psm1@example.com' },
-    { stage_name: 'TR1', new_status: 'Selected', psm_email: 'psm1@example.com' }]);
-});
-
 test('a company whose format cannot be detected stays off with the reason', async () => {
   const w = await world();
   const ODD = 'odd_sheet_000000000000000000000000000000';

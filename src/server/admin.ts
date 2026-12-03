@@ -6,7 +6,7 @@ import { COMPANY, toDb, insertSql } from './mappers';
 import { importAssignments, matchingUsers } from './pool';
 import { S, getSetting, setSetting } from './settings';
 import { sheetSource } from './sheets';
-import { importFromMainSheet, nextCompanyNumber } from './sync';
+import { MONTHS, monthIndex, nextCompanyNumber, syncCompanySheets } from './sync';
 
 export function requireAdmin(caller: Caller) {
   if (caller.role !== 'ADMIN') throw forbidden('Admins only.');
@@ -184,7 +184,7 @@ export async function updateCompany(caller: Caller, id: string, input: Row) {
 
 export async function getAdminSettings(caller: Caller) {
   requireAdmin(caller);
-  const keys = [S.MAIN_SPREADSHEET_ID, S.MAIN_SHEET_NAME, S.ASSIGNMENT_SHEET_ID, S.ASSIGNMENT_SHEET_TAB, S.TASK_SHEET_ID, S.TASK_SHEET_TAB,
+  const keys = [S.MAIN_SPREADSHEET_ID, S.MAIN_SHEET_NAME, S.ASSIGNMENT_SHEET_ID, S.ASSIGNMENT_SHEET_TAB, S.TASK_SHEET_ID, S.TASK_SHEET_TAB, S.COMPANY_FROM_MONTH,
     S.TASK_LAST_READ, S.TASK_LAST_ERROR, S.LAST_POLL_AT, S.LAST_FULL_AT];
   const out: Record<string, string> = {};
   for (const k of keys) out[k] = await getSetting(k);
@@ -201,6 +201,12 @@ export async function saveAdminSettings(caller: Caller, input: Record<string, st
   if (input.mainSheetName !== undefined) await setSetting(S.MAIN_SHEET_NAME, cellText(input.mainSheetName));
   if (input.assignmentSheet !== undefined) await setSetting(S.ASSIGNMENT_SHEET_ID, idOf(input.assignmentSheet));
   if (input.assignmentTab !== undefined) await setSetting(S.ASSIGNMENT_SHEET_TAB, cellText(input.assignmentTab));
+  if (input.companyFromMonth !== undefined) {
+    const m = monthIndex(input.companyFromMonth);
+    if (m < 0) throw badRequest('Enter a month such as Dec or December.');
+    await setSetting(S.COMPANY_FROM_MONTH, MONTHS[m]);
+    await setSetting(S.COMPANY_TABS_AT, '');
+  }
   const taskChanged = (input.taskSheet !== undefined && idOf(input.taskSheet) !== (await getSetting(S.TASK_SHEET_ID)))
     || (input.taskTab !== undefined && cellText(input.taskTab) !== (await getSetting(S.TASK_SHEET_TAB)));
   if (input.taskSheet !== undefined) await setSetting(S.TASK_SHEET_ID, idOf(input.taskSheet));
@@ -292,8 +298,8 @@ export async function runAssignmentImport(caller: Caller, onlyMentor = '') {
 
 export async function runMainImport(caller: Caller) {
   requireAdmin(caller);
-  const lines = await importFromMainSheet(sheetSource(), true);
-  return { message: lines[0] ?? 'No new companies in the Main Spreadsheet.' };
+  const r = await syncCompanySheets(sheetSource(), true);
+  return { message: r.lines[0] ?? 'No new company sheets or tabs found.', errors: r.errors };
 }
 
 export async function poolAudit(caller: Caller, limit = 200) {

@@ -347,7 +347,7 @@ function SheetTabPicker({ kind, label, sheet, tab, onSheet, onTab, needs }: {
 export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
   const toast = useToast();
   const [s, setS] = useState<any>(null);
-  const [form, setForm] = useState({ mainSpreadsheet: '', mainSheetName: '', assignmentSheet: '', assignmentTab: '', taskSheet: '', taskTab: '' });
+  const [form, setForm] = useState({ mainSpreadsheet: '', mainSheetName: '', assignmentSheet: '', assignmentTab: '', taskSheet: '', taskTab: '', companyFromMonth: 'Dec' });
   const [onlyMentor, setOnlyMentor] = useState('');
   const [result, setResult] = useState<any>(null);
   const [busy, setBusy] = useState(false);
@@ -355,7 +355,7 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
     api('GET', 'admin/settings').then((r) => {
       setS(r);
       setForm({ mainSpreadsheet: r.main_spreadsheet_id, mainSheetName: r.main_sheet_name, assignmentSheet: r.assignment_sheet_id, assignmentTab: r.assignment_sheet_tab,
-        taskSheet: r.task_sheet_id, taskTab: r.task_sheet_tab });
+        taskSheet: r.task_sheet_id, taskTab: r.task_sheet_tab, companyFromMonth: r.company_from_month || 'Dec' });
     }).catch((e) => toast(e.message, true));
   }, [toast]);
 
@@ -389,8 +389,12 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
         <h2>Sheets</h2>
         <form className="form-grid" onSubmit={save}>
           <SheetTabPicker kind="main" label="Main Spreadsheet (company master) link" sheet={form.mainSpreadsheet} tab={form.mainSheetName}
-            needs="a “Company Name” column and an “Internal Sheet Link” column in the same header row"
+            needs="“Company Name”, “CRP Month” and “Company Sheet Link” columns in the same header row"
             onSheet={(v) => setForm((f) => ({ ...f, mainSpreadsheet: v }))} onTab={(v) => setForm((f) => ({ ...f, mainSheetName: v }))} />
+          <label className="field">Watch company sheets from CRP Month
+            <select value={form.companyFromMonth} onChange={(e) => setForm((f) => ({ ...f, companyFromMonth: e.target.value }))}>
+              {['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].map((m) => <option key={m}>{m}</option>)}</select>
+            <span className="small muted">Only rows of this month and the next three (Dec → Dec, Jan, Feb, Mar) whose <b>Company Sheet Link</b> is filled are watched. Every tab (batch) of that company sheet is checked; the internal sheet is never read.</span></label>
           <SheetTabPicker kind="assignment" label="Assigned-candidates (PSM-wise) sheet link" sheet={form.assignmentSheet} tab={form.assignmentTab}
             needs="a mobile column (Mobile / Mobile Number / Phone…) and a PSM column (Mentor / PSM / Assigned Mentor…) in the same tab"
             onSheet={(v) => setForm((f) => ({ ...f, assignmentSheet: v }))} onTab={(v) => setForm((f) => ({ ...f, assignmentTab: v }))} />
