@@ -19,6 +19,8 @@ interface PrepRow {
 
 const DAY = 86_400_000;
 const isOpen = (p: PrepRow) => !p.prepGiven && (p.interviewMs === null ? !p.baseline : p.interviewMs >= Date.now() - 2 * DAY);
+/** The sheet's "Interview Date" cell holds a status instead of a date for interviews not fixed yet. */
+const dateKind = (t: string): '' | 'yet' | 'tbf' => (/yet\s+to\s+(be\s+)?(final|schedul)/i.test(t) ? 'yet' : /to\s+be\s+(final|schedul)/i.test(t) ? 'tbf' : '');
 const isUrl = (s?: string) => /^https?:\/\//i.test(s || '');
 const tone = (g: string) => (g === 'Yes' ? 'Selected' : /dnp|missed|cancled|busy|not /i.test(g) ? 'OnHold' : g ? 'InProgress' : 'x');
 
@@ -34,8 +36,8 @@ export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpe
   const [view, setView] = useState<'todo' | 'done' | 'all'>('todo');
   const [q, setQ] = useState('');
   const [company, setCompany] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [day, setDay] = useState('');
+  const [kind, setKind] = useState<'' | 'yet' | 'tbf'>('');
   const load = useCallback(() => {
     api('GET', `prep${scopeAs ? `?viewAs=${encodeURIComponent(scopeAs)}` : ''}`).then(setRes).catch((e) => toast(e.message, true));
   }, [scopeAs, toast]);
@@ -45,12 +47,14 @@ export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpe
   const counts = useMemo(() => ({ todo: rows.filter(isOpen).length, done: rows.filter((r) => r.prepGiven).length, all: rows.length }), [rows]);
   const companies = useMemo(() => Array.from(new Set(rows.map((r) => r.company).filter(Boolean))).sort((a, b) => a.localeCompare(b)), [rows]);
   const dayOf = (ms: number | null) => { if (ms === null) return ''; const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-  const filtered = !!(company || from || to);
+  const kinds = useMemo(() => ({ yet: rows.filter((r) => dateKind(r.interviewDate) === 'yet').length, tbf: rows.filter((r) => dateKind(r.interviewDate) === 'tbf').length }), [rows]);
+  const filtered = !!(company || day || kind);
   const term = q.trim().toLowerCase();
   const shown = rows
     .filter((r) => (view === 'all' ? true : view === 'done' ? !!r.prepGiven : isOpen(r)))
     .filter((r) => !company || r.company === company)
-    .filter((r) => { if (!from && !to) return true; const d = dayOf(r.interviewMs); return !!d && (!from || d >= from) && (!to || d <= to); })
+    .filter((r) => !day || dayOf(r.interviewMs) === day)
+    .filter((r) => !kind || dateKind(r.interviewDate) === kind)
     .filter((r) => !term || [r.candidate, r.mobile, r.company, r.round, r.za, r.status, r.prepBy, r.jobId].join(' ').toLowerCase().includes(term))
     .sort((a, b) => (view === 'todo' ? (a.interviewMs ?? 9e15) - (b.interviewMs ?? 9e15) : (b.interviewMs ?? 0) - (a.interviewMs ?? 0)));
 
@@ -75,13 +79,13 @@ export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpe
           <option value="">All companies</option>
           {companies.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
-        <label className="small muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>Interview from
-          <input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} /></label>
-        <label className="small muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>to
-          <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} /></label>
-        <button className="chip" onClick={() => { const t = dayOf(Date.now()); setFrom(t); setTo(t); }}>Today</button>
-        <button className="chip" onClick={() => { const t = dayOf(Date.now() + DAY); setFrom(t); setTo(t); }}>Tomorrow</button>
-        {filtered && <button className="btn ghost sm" onClick={() => { setCompany(''); setFrom(''); setTo(''); }}>Clear filters</button>}
+        <label className="small muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>Interview date
+          <input type="date" value={day} onChange={(e) => { setDay(e.target.value); setKind(''); }} /></label>
+        <button className={'chip' + (day === dayOf(Date.now()) ? ' on' : '')} onClick={() => { setDay(dayOf(Date.now())); setKind(''); }}>Today</button>
+        <button className={'chip' + (day === dayOf(Date.now() + DAY) ? ' on' : '')} onClick={() => { setDay(dayOf(Date.now() + DAY)); setKind(''); }}>Tomorrow</button>
+        <button className={'chip' + (kind === 'yet' ? ' on' : '')} onClick={() => { setKind(kind === 'yet' ? '' : 'yet'); setDay(''); }}>Interview – yet to schedule <b className="tnum">{kinds.yet}</b></button>
+        <button className={'chip' + (kind === 'tbf' ? ' on' : '')} onClick={() => { setKind(kind === 'tbf' ? '' : 'tbf'); setDay(''); }}>Interview – to be finalised <b className="tnum">{kinds.tbf}</b></button>
+        {filtered && <button className="btn ghost sm" onClick={() => { setCompany(''); setDay(''); setKind(''); }}>Clear filters</button>}
         {sheet.link && <a className="btn ghost sm spacer" href={sheet.link} target="_blank" rel="noreferrer"><Icon name="sheet" size={14} /> Open the sheet</a>}
       </div>
       {!shown.length ? (

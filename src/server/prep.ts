@@ -90,7 +90,7 @@ const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct
 export function parseInterviewDate(text: string): number | null {
   const t = cellText(text);
   if (!t) return null;
-  let m = t.match(/^([A-Za-z]{3,})\.?\s*(\d{1,2})(?:st|nd|rd|th)?,?\s*(\d{4})/);
+  let m = t.match(/^([A-Za-z]{3,})\.?\s*(\d{1,2})(?:st|nd|rd|th)?\s*,?\s*(\d{4})/);
   if (m) {
     const mo = MON.indexOf(m[1].slice(0, 3).toLowerCase());
     if (mo >= 0) return Date.UTC(+m[3], mo, +m[2]) - 330 * 60_000;
