@@ -33,6 +33,9 @@ export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpe
   const [res, setRes] = useState<any>(null);
   const [view, setView] = useState<'todo' | 'done' | 'all'>('todo');
   const [q, setQ] = useState('');
+  const [company, setCompany] = useState('');
+  const [prepDay, setPrepDay] = useState('');
+  const [intDay, setIntDay] = useState('');
   const load = useCallback(() => {
     api('GET', `prep${scopeAs ? `?viewAs=${encodeURIComponent(scopeAs)}` : ''}`).then(setRes).catch((e) => toast(e.message, true));
   }, [scopeAs, toast]);
@@ -40,9 +43,15 @@ export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpe
 
   const rows: PrepRow[] = res?.rows ?? [];
   const counts = useMemo(() => ({ todo: rows.filter(isOpen).length, done: rows.filter((r) => r.prepGiven).length, all: rows.length }), [rows]);
+  const companies = useMemo(() => Array.from(new Set(rows.map((r) => r.company).filter(Boolean))).sort((a, b) => a.localeCompare(b)), [rows]);
+  const dayOf = (ms: number | null) => { if (ms === null) return ''; const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const filtered = !!(company || prepDay || intDay);
   const term = q.trim().toLowerCase();
   const shown = rows
     .filter((r) => (view === 'all' ? true : view === 'done' ? !!r.prepGiven : isOpen(r)))
+    .filter((r) => !company || r.company === company)
+    .filter((r) => !prepDay || r.form.prepDate === prepDay)
+    .filter((r) => !intDay || dayOf(r.interviewMs) === intDay)
     .filter((r) => !term || [r.candidate, r.mobile, r.company, r.round, r.za, r.status, r.prepBy, r.jobId].join(' ').toLowerCase().includes(term))
     .sort((a, b) => (view === 'todo' ? (a.interviewMs ?? 9e15) - (b.interviewMs ?? 9e15) : (b.interviewMs ?? 0) - (a.interviewMs ?? 0)));
 
@@ -63,6 +72,15 @@ export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpe
         {([['todo', 'To prep'], ['done', 'Prep given'], ['all', 'All']] as const).map(([k, l]) => (
           <button key={k} className={'chip' + (view === k ? ' on' : '')} onClick={() => setView(k)}>{l} <b className="tnum">{counts[k]}</b></button>))}
         <input type="search" placeholder="Search candidate, mobile, company, round…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <select value={company} onChange={(e) => setCompany(e.target.value)} aria-label="Company">
+          <option value="">All companies</option>
+          {companies.map((c) => <option key={c} value={c}>{c}</option>)}
+        </select>
+        <label className="small muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>Prep date
+          <input type="date" value={prepDay} onChange={(e) => setPrepDay(e.target.value)} /></label>
+        <label className="small muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>Interview date
+          <input type="date" value={intDay} onChange={(e) => setIntDay(e.target.value)} /></label>
+        {filtered && <button className="btn ghost sm" onClick={() => { setCompany(''); setPrepDay(''); setIntDay(''); }}>Clear filters</button>}
         {sheet.link && <a className="btn ghost sm spacer" href={sheet.link} target="_blank" rel="noreferrer"><Icon name="sheet" size={14} /> Open the sheet</a>}
       </div>
       {!shown.length ? (
