@@ -110,6 +110,12 @@ export class AccountSheetWriter {
     const r: any = await this.call(id, 'read', () => s.spreadsheets.values.get({ spreadsheetId: id, range: quoteTab(tab), valueRenderOption: 'FORMATTED_VALUE' }));
     return (r.data.values ?? []) as Values;
   }
+  /** Adds an empty tab; returns its sheet id (gid). Existing tabs are never touched. */
+  async addTab(id: string, title: string): Promise<string> {
+    const s = await this.sheets();
+    const r: any = await this.call(id, 'add a tab to', () => s.spreadsheets.batchUpdate({ spreadsheetId: id, requestBody: { requests: [{ addSheet: { properties: { title } } }] } }));
+    return String(r.data.replies?.[0]?.addSheet?.properties?.sheetId ?? '');
+  }
   /**
    * Writes cells with a type: plain text (kept literally, never a formula), or a real date / time number with the sheet's
    * own display pattern. Only the value (and number format of date/time cells) is touched; dropdown rules stay.

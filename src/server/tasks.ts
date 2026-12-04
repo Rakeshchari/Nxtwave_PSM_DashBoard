@@ -16,7 +16,7 @@
 import crypto from 'node:crypto';
 import { cellText, clock, formatTimestamp, parseSheetLink, type Caller } from '@/core';
 import { q } from './db';
-import { badRequest, notFound } from './errors';
+import { badRequest, conflict, notFound } from './errors';
 import { S, getSetting, setSetting } from './settings';
 import { accountWriter } from './google-account';
 import { SheetAccessError, sheetSource, type CellWrite, type SheetSource, type Tab } from './sheets';
@@ -312,6 +312,11 @@ function shape(t: any, canWrite: boolean) {
     submission: t.submitted_at ? { input: t.sub_input, output: t.sub_output, logic: t.sub_logic, delivered: t.sub_delivered, by: t.submitted_by, at: t.submitted_at } : null,
     write: { status: t.write_status, error: t.write_error, at: t.written_at, attempts: t.write_attempts, possible: canWrite },
     status: taskStatus(delivered, t.deadline), deadlineMs: parseSheetDate(t.deadline), other, firstSeenAt: t.first_seen_at,
+    subsheet: t.sub_tab && t.sub_tab !== '(creating)'
+      ? { tab: t.sub_tab, gid: t.sub_tab_gid, by: t.sub_tab_by, at: t.sub_tab_at,
+          url: `https://docs.google.com/spreadsheets/d/${t.sub_tab_sheet}/edit${t.sub_tab_gid ? '#gid=' + t.sub_tab_gid : ''}` }
+      : null,
+    internalSheetId: parseSheetLink(t.internal_sheet).id,
   };
 }
 export type TaskView = ReturnType<typeof shape>;
@@ -387,6 +392,54 @@ export async function submitTask(caller: Caller, key: string, body: TaskInput, s
   await audit(key, 'SUBMIT', caller.email, { ...sub, before: { input: t.sheet_input, output: t.sheet_output, logic: t.sheet_logic, delivered: t.sheet_delivered } });
   await writeTask(key, src);
   return getTask(caller, key);
+}
+
+// ------------------------------------------------------------------ unique sub-sheet in the internal sheet
+
+/** "Acme Corp" + 2026-12-04 + code → Acme-Corp_2026-12-04_k7x2 (letters, digits, - and _ only; well under Sheets' 100-character limit). */
+export function subsheetName(company: string, code: string, date = formatTimestamp().slice(0, 10)) {
+  const slug = cellText(company).normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 30) || 'Task';
+  return `${slug}_${date}_${code}`;
+}
+const randomCode = () => Array.from(crypto.randomBytes(4), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+
+/**
+ * Creates ONE new, empty tab in the task's internal sheet and remembers it on the task. The name can never repeat: it is checked
+ * against the tabs that exist right now AND against every name this portal has ever issued (table sheet_names). A company that
+ * comes again later is a new task row, so it gets its own new tab.
+ */
+export async function createSubsheet(caller: Caller, key: string, src: SheetSource = sheetSource()) {
+  const t = await loadTask(caller, key);
+  if (t.sub_tab && t.sub_tab !== '(creating)') throw conflict(`A sub-sheet was already created for this task: ${t.sub_tab}.`);
+  const id = parseSheetLink(t.internal_sheet).id;
+  if (!id) throw badRequest('This task has no internal sheet link in the PSM sheet, so there is nowhere to create the sub-sheet.');
+  const claimed = await q(`update psm_tracker.tasks set sub_tab = '(creating)' where task_key = $1 and sub_tab = '' returning task_key`, [key]);
+  if (!claimed.rows.length) throw conflict('A sub-sheet is already being created for this task.');
+  try {
+    const acc: any = (await accountWriter()) ?? (src.canWrite && typeof (src as any).addTab === 'function' ? src : null);
+    if (!acc) throw badRequest(NO_WRITER);
+    const existing = new Set((await acc.tabs(id)).map((x: Tab) => x.title.toLowerCase()));
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const name = subsheetName(t.company_name, randomCode());
+      if (existing.has(name.toLowerCase())) continue;
+      const issued = await q(
+        `insert into psm_tracker.sheet_names (name_key, name, spreadsheet_id, task_key, created_by, created_at) values ($1, $2, $3, $4, $5, $6) on conflict (name_key) do nothing returning name_key`,
+        [name.toLowerCase(), name, id, key, caller.email, formatTimestamp()]);
+      if (!issued.rows.length) continue; // issued before (even for another sheet): never reuse
+      let gid = '';
+      try { gid = await acc.addTab(id, name); }
+      catch (e: any) { if (/already exists/i.test(e?.message ?? '')) { existing.add(name.toLowerCase()); continue; } throw e; }
+      const now = formatTimestamp();
+      await q(`update psm_tracker.tasks set sub_tab = $2, sub_tab_gid = $3, sub_tab_sheet = $4, sub_tab_by = $5, sub_tab_at = $6 where task_key = $1`, [key, name, gid, id, caller.email, now]);
+      await audit(key, 'SUBSHEET_CREATED', caller.email, { tab: name, gid, sheet: id });
+      (src as any).forget?.(id);
+      return getTask(caller, key);
+    }
+    throw conflict('Could not find a free name for the sub-sheet — try again.');
+  } catch (e) {
+    await q(`update psm_tracker.tasks set sub_tab = '' where task_key = $1 and sub_tab = '(creating)'`, [key]);
+    throw e;
+  }
 }
 
 export async function retryWrite(caller: Caller, key: string, src: SheetSource = sheetSource()) {

@@ -183,6 +183,12 @@ function TaskModal({ taskKey, onClose, onSaved }: { taskKey: string; onClose: ()
     } catch (err: any) { toast(err.message, true); }
     setBusy(false);
   }
+  async function createSub() {
+    setBusy(true);
+    try { const r = await api('POST', `tasks/${encodeURIComponent(taskKey)}/subsheet`); fill(r); onSaved(); toast(`Created the sub-sheet ${r.task.subsheet.tab}`); }
+    catch (err: any) { toast(err.message, true); }
+    setBusy(false);
+  }
   async function retry() {
     setBusy(true);
     try { const r = await api('POST', `tasks/${encodeURIComponent(taskKey)}/retry`); fill(r); onSaved(); toast(r.task.write.status === 'WRITTEN' ? 'Written to the sheet' : r.task.write.error, r.task.write.status !== 'WRITTEN'); }
@@ -205,6 +211,19 @@ function TaskModal({ taskKey, onClose, onSaved }: { taskKey: string; onClose: ()
         <Pill label={label} kind={kind} />
       </div>
       <LinkButtons t={t} />
+      <div className="subsheet">
+        {t.subsheet ? (
+          <>
+            <a className="btn ghost sm" href={t.subsheet.url} target="_blank" rel="noreferrer"><Icon name="sheet" size={14} /> Open sub-sheet</a>
+            <span className="small muted">Tab <b className="code">{t.subsheet.tab}</b> in the internal sheet · created {fmtDateTime(t.subsheet.at)} by {t.subsheet.by}</span>
+          </>
+        ) : t.internalSheetId ? (
+          <>
+            <button type="button" className="btn ghost sm" disabled={busy} onClick={createSub}><Icon name="plus" size={14} /> {busy ? 'Creating…' : 'Create new sheet'}</button>
+            <span className="small muted">Adds one new, empty, uniquely named tab to this task’s internal sheet for the shortlisting data. The name never repeats, even if this company comes again.</span>
+          </>
+        ) : <span className="small muted">No internal sheet link on this task, so a sub-sheet cannot be created.</span>}
+      </div>
       <div className="task-detail">
         <div>
           {t.remarks && <><h4>Company / shortlisting remarks</h4><p className="pre">{t.remarks}</p></>}

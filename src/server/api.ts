@@ -118,6 +118,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     if (!c && m === 'GET') return ok(await tasks.getTask(me, key));
     if (c === 'submit' && m === 'POST') return ok(await tasks.submitTask(me, key, body));
     if (c === 'retry' && m === 'POST') return ok(await tasks.retryWrite(me, key));
+    if (c === 'subsheet' && m === 'POST') return ok(await tasks.createSubsheet(me, key));
     throw notFound();
   }
 

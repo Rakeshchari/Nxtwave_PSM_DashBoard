@@ -166,6 +166,15 @@ export class MemorySheetSource implements SheetSource {
   async hyperlinks(id: string, title: string) {
     return this.file(id).tabs.find((t) => t.title === title)?.links ?? [];
   }
+  async addTab(id: string, title: string): Promise<string> {
+    const f = this.file(id);
+    if (!this.canWrite || this.readOnly.has(id)) throw new SheetAccessError(`Cannot add a tab to spreadsheet ${id}: give ${this.accountEmail} Editor access on it.`);
+    if (f.tabs.some((t) => t.title.toLowerCase() === title.toLowerCase())) throw new SheetAccessError(`A tab named "${title}" already exists.`);
+    const sheetId = String(100 + f.tabs.length);
+    f.tabs.push({ title, sheetId, values: [] });
+    f.modified = this.clock();
+    return sheetId;
+  }
   async writeCells(id: string, title: string, cells: CellWrite[]) {
     const f = this.file(id);
     if (!this.canWrite || this.readOnly.has(id)) throw new SheetAccessError(`Cannot write to spreadsheet ${id}: give ${this.accountEmail} Editor access on it.`);
