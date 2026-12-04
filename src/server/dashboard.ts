@@ -56,8 +56,12 @@ export async function getDashboard(caller: Caller, viewAs?: string | null) {
   // Phase 2: shortlisting-task notifications open the task (event id TASK:<task key>:<email>).
   const taskOf = new Map(notes.rows.filter((n) => n.type === 'TASK_ASSIGNED').map((n) => [n.id, String(n.event_id).replace(/^TASK:/, '').replace(/:[^:]*$/, '').replace(/@\d*$/, '')]));
   for (const n of data.notifications) if (taskOf.has(n.id)) n.taskKey = taskOf.get(n.id);
+  // Phase 3: interview-prep notifications open the prep row (event id PREP:<row key>@<born>:<email>).
+  const prepOf = new Map(notes.rows.filter((n) => n.type === 'PREP_ASSIGNED').map((n) => [n.id, String(n.event_id).replace(/^PREP:/, '').replace(/:[^:]*$/, '').replace(/@\d*$/, '')]));
+  for (const n of data.notifications) if (prepOf.has(n.id)) n.prepKey = prepOf.get(n.id);
   const { taskSummary } = await import('./tasks');
   data.tasks = await taskSummary(scope);
+  data.prep = await (await import('./prep')).prepSummary(scope);
   data.lastSyncAt = await getSetting(S.LAST_POLL_AT);
   if (isAdmin) {
     const un = await q(`select count(*)::int as n from psm_tracker.candidates where active = true and psm_email is null`);

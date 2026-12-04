@@ -25,6 +25,12 @@ export const S = {
   TASK_BASELINE_PENDING: 'task_baseline_pending',
   TASK_LAST_ROW: 'task_last_row',
   COMPANY_FROM_MONTH: 'company_from_month',
+  DRILL_TAB: 'drill_tab',
+  DRILL_MODIFIED: 'drill_modified',
+  DRILL_LAST_READ: 'drill_last_read',
+  DRILL_LAST_ERROR: 'drill_last_error',
+  DRILL_LAST_ROW: 'drill_last_row',
+  DRILL_BASELINE: 'drill_baseline_done',
   COMPANY_TABS_AT: 'company_tabs_at',
 } as const;
 

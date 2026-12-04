@@ -304,9 +304,9 @@ function GoogleAccountPanel({ info, onChange }: { info: any; onChange: (s: any) 
 
 // ====================================================================== Sheet link + tab dropdown (all sheets)
 /** Paste link → "Load tabs" → pick a tab → a read-only check of that tab (nothing is saved until "Save"). */
-function SheetTabPicker({ kind, label, sheet, tab, onSheet, onTab, needs }: {
-  kind: 'main' | 'task' | 'assignment'; label: string; sheet: string; tab: string; needs: string;
-  onSheet: (v: string) => void; onTab: (v: string) => void;
+function SheetTabPicker({ kind, label, sheet, tab, onSheet, onTab, needs, lockSheet }: {
+  kind: 'main' | 'task' | 'assignment' | 'drill'; label: string; sheet: string; tab: string; needs: string;
+  onSheet: (v: string) => void; onTab: (v: string) => void; lockSheet?: boolean;
 }) {
   const toast = useToast();
   const [tabs, setTabs] = useState<string[] | null>(null);
@@ -330,7 +330,7 @@ function SheetTabPicker({ kind, label, sheet, tab, onSheet, onTab, needs }: {
     <div className="sheet-pick">
       <div className="form-grid">
         <label className="field" style={{ gridColumn: 'span 2' }}>{label}
-          <input type="text" value={sheet} onChange={(e) => { onSheet(e.target.value); setTabs(null); setPreview(null); }} placeholder="https://docs.google.com/spreadsheets/d/…" /></label>
+          <input type="text" value={sheet} readOnly={lockSheet} disabled={lockSheet} onChange={(e) => { onSheet(e.target.value); setTabs(null); setPreview(null); }} placeholder="https://docs.google.com/spreadsheets/d/…" /></label>
         <div><button type="button" className="btn ghost" disabled={!sheet || busy} onClick={loadTabs}>{busy && !tabs ? 'Loading…' : 'Load tabs'}</button></div>
       </div>
       {tabs ? (
@@ -368,7 +368,7 @@ function SheetTabPicker({ kind, label, sheet, tab, onSheet, onTab, needs }: {
 export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
   const toast = useToast();
   const [s, setS] = useState<any>(null);
-  const [form, setForm] = useState({ mainSpreadsheet: '', mainSheetName: '', assignmentSheet: '', assignmentTab: '', taskSheet: '', taskTab: '', companyFromMonth: 'Dec' });
+  const [form, setForm] = useState({ mainSpreadsheet: '', mainSheetName: '', assignmentSheet: '', assignmentTab: '', taskSheet: '', taskTab: '', companyFromMonth: 'Dec', drillTab: '' });
   const [onlyMentor, setOnlyMentor] = useState('');
   const [result, setResult] = useState<any>(null);
   const [busy, setBusy] = useState(false);
@@ -376,7 +376,7 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
     api('GET', 'admin/settings').then((r) => {
       setS(r);
       setForm({ mainSpreadsheet: r.main_spreadsheet_id, mainSheetName: r.main_sheet_name, assignmentSheet: r.assignment_sheet_id, assignmentTab: r.assignment_sheet_tab,
-        taskSheet: r.task_sheet_id, taskTab: r.task_sheet_tab, companyFromMonth: r.company_from_month || 'Dec' });
+        taskSheet: r.task_sheet_id, taskTab: r.task_sheet_tab, companyFromMonth: r.company_from_month || 'Dec', drillTab: r.drill_tab || 'Edge Team drill down' });
     }).catch((e) => toast(e.message, true));
   }, [toast]);
 
@@ -403,6 +403,8 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
         <div className="kv small"><span className="muted">Last check</span><span>{s.last_poll_at ? fmtDateTime(s.last_poll_at) : 'never'}</span>
           <span className="muted">Last full check</span><span>{s.last_full_at ? fmtDateTime(s.last_full_at) : 'never'}</span>
           <span className="muted">Task sheet last read</span><span>{s.task_last_read ? fmtDateTime(s.task_last_read) : s.task_sheet_id ? 'not yet' : 'not connected'}</span>
+          <span className="muted">Drill-down tab last read</span><span>{s.drill_last_read ? fmtDateTime(s.drill_last_read) : s.task_sheet_id ? 'not yet' : 'not connected'}</span>
+          {s.drill_last_error && <><span className="muted">Drill-down tab problem</span><span style={{ color: 'var(--bad)' }}>{s.drill_last_error}</span></>}
           {s.task_last_error && <><span className="muted">Task sheet problem</span><span style={{ color: 'var(--bad)' }}>{s.task_last_error}</span></>}</div>
       </div>
       <GoogleAccountPanel info={s} onChange={setS} />
@@ -412,6 +414,9 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
           <SheetTabPicker kind="main" label="Main Spreadsheet (company master) link" sheet={form.mainSpreadsheet} tab={form.mainSheetName}
             needs="“Company Name”, “CRP Month” and “Company Sheet Link” columns in the same header row"
             onSheet={(v) => setForm((f) => ({ ...f, mainSpreadsheet: v }))} onTab={(v) => setForm((f) => ({ ...f, mainSheetName: v }))} />
+          <SheetTabPicker kind="drill" lockSheet label="Interview prep: the drill-down tab of the PSM sheet (same sheet as above)" sheet={form.taskSheet} tab={form.drillTab}
+            needs="“Company Name” and “Prep given by” columns in the same header row (tab “Edge Team drill down”)"
+            onSheet={() => undefined} onTab={(v) => setForm((f) => ({ ...f, drillTab: v }))} />
           <label className="field">Watch company sheets from CRP Month
             <select value={form.companyFromMonth} onChange={(e) => setForm((f) => ({ ...f, companyFromMonth: e.target.value }))}>
               {['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].map((m) => <option key={m}>{m}</option>)}</select>

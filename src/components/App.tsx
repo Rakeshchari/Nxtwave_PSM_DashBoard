@@ -11,11 +11,12 @@ import { Pool } from './Pool';
 import { Icon } from './icons';
 import { Avatar, Empty, ToastProvider, useToast } from './ui';
 import { Tasks } from './Tasks';
-import { Candidates, CompanyTracking, FeedItem, NO_FILTERS, Notifications, Overview, PrepTable, TaskOpener, type Filters } from './Views';
+import { PrepPage } from './Prep';
+import { Candidates, CompanyTracking, FeedItem, NO_FILTERS, Notifications, Overview, PrepOpener, PrepTable, TaskOpener, type Filters } from './Views';
 
 const POLL_MS = 15_000;
 const TAB_TITLES: Record<string, string> = {
-  overview: 'Overview', notifications: 'Notifications', tasks: 'Shortlisting tasks', candidates: 'Candidates', pool: 'Pools', companies: 'Companies',
+  overview: 'Overview', notifications: 'Notifications', tasks: 'Shortlisting tasks', prep: 'Interview prep', candidates: 'Candidates', pool: 'Pools', companies: 'Companies',
   preparation: 'Preparation', 'admin-users': 'Users & access', 'admin-companies': 'Companies & sync', 'admin-settings': 'Settings & imports', 'admin-audit': 'Pool change log',
 };
 type Me = { email: string; name: string; role: 'ADMIN' | 'PSM' };
@@ -35,6 +36,7 @@ function Shell() {
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [history, setHistory] = useState<string | null>(null);
   const [taskKey, setTaskKey] = useState<string | null>(null);
+  const [prepKey, setPrepKey] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [menu, setMenu] = useState(false);
   const [bell, setBell] = useState(false);
@@ -145,7 +147,7 @@ function Shell() {
     window.location.href = '/login';
   }
 
-  const go = (t: string, f?: Partial<Filters>) => { setTab(t); setTaskKey(null); setMenu(false); setBell(false); if (f) setFilters({ ...NO_FILTERS, ...f }); window.scrollTo(0, 0); };
+  const go = (t: string, f?: Partial<Filters>) => { setTab(t); setTaskKey(null); setPrepKey(null); setMenu(false); setBell(false); if (f) setFilters({ ...NO_FILTERS, ...f }); window.scrollTo(0, 0); };
 
   // Theme: OS preference by default; the toggle stores an explicit choice.
   useEffect(() => {
@@ -186,11 +188,13 @@ function Shell() {
   const taskIssues: any[] = isAdmin ? data?.admin?.taskIssues ?? [] : [];
   const attention = isAdmin && data?.admin ? (data.admin.unassigned > 0 ? 1 : 0) + (data.admin.dataIssues?.length || 0) + failing.length + taskIssues.length : 0;
   const openTask = (k: string) => { setBell(false); setTab('tasks'); setMenu(false); setTaskKey(k); };
+  const openPrep = (k: string) => { setBell(false); setTab('prep'); setMenu(false); setPrepKey(k); };
 
   const nav: [string, string, string, (string | number)?][] = [
     ['overview', 'Overview', 'home'],
     ['notifications', 'Notifications', 'bell', unread || undefined],
     ['tasks', 'Shortlisting tasks', 'target', data?.tasks?.open || undefined],
+    ['prep', 'Interview prep', 'clock', data?.prep?.open || undefined],
     ['candidates', allScope ? 'All candidates' : 'My candidates', 'users'],
     ['pool', isAdmin ? 'Pools' : 'My pool', 'pool'],
     ['companies', 'Companies', 'building'],
@@ -204,6 +208,7 @@ function Shell() {
     overview: allScope ? 'Everything across all PSMs' : 'Your candidates at a glance',
     notifications: 'New shortlisting tasks and status changes from the sheets',
     tasks: allScope ? 'Every company in the PSM task sheet — who has it, what is due' : 'Companies the ISEs assigned to you — update Input, Output and logic here',
+    prep: allScope ? 'Interviews from the drill-down sheet — who is preparing whom' : 'Interviews the ISEs assigned to you for prep — record the prep, drilldown and RSA call',
     candidates: 'Every company application of the candidates in scope',
     pool: isAdmin ? 'Who owns which candidate (by mobile number)' : 'Add, edit or remove candidates in your pool',
     companies: 'Progress per company and role',
@@ -217,7 +222,7 @@ function Shell() {
   // The top bar only shows what the current page can use: the global candidate search and "view as" are
   // meaningless on the pool and notification pages (they have their own search), on the admin pages, and on tasks.
   const showSearch = ['overview', 'candidates', 'companies', 'preparation'].includes(tab);
-  const showViewAs = isAdmin && ['overview', 'notifications', 'tasks', 'candidates', 'companies', 'preparation'].includes(tab);
+  const showViewAs = isAdmin && ['overview', 'notifications', 'tasks', 'prep', 'candidates', 'companies', 'preparation'].includes(tab);
   const viewingAs = psms.find((p) => p.email === viewAs);
   const lastSync = parseIst(data?.lastSyncAt);
   const stale = !lastSync || Date.now() - lastSync.getTime() > 5 * 60_000;
@@ -231,6 +236,7 @@ function Shell() {
 
   return (
     <TaskOpener.Provider value={openTask}>
+    <PrepOpener.Provider value={openPrep}>
     <div className={'shell' + (rail ? ' rail' : '')}>
       <aside className={'side' + (menu ? ' open' : '')}>
         <div className="brand"><span className="brand-mark">PD</span><div className="brand-text"><b>PSM Dashboard</b><small>Placements, live</small></div>
@@ -319,6 +325,7 @@ function Shell() {
               )}
               {tab === 'overview' && <Overview data={data} openHistory={setHistory} allScope={allScope} go={go} markRead={markRead} me={me} />}
               {tab === 'tasks' && <Tasks key={mode + scopeAs} scopeAs={scopeAs} adminView={isAdmin} stamp={data.generatedAt} onChanged={load} openKey={taskKey} setOpenKey={setTaskKey} />}
+              {tab === 'prep' && <PrepPage key={mode + scopeAs} scopeAs={scopeAs} adminView={isAdmin} stamp={data.generatedAt} onChanged={load} openKey={prepKey} setOpenKey={setPrepKey} />}
               {tab === 'notifications' && <Notifications data={data} openHistory={setHistory} allScope={allScope} markRead={markRead} />}
               {tab === 'candidates' && <Candidates data={data} openHistory={setHistory} allScope={allScope} filters={filters} setFilters={setFilters} />}
               {tab === 'pool' && <Pool key={mode} me={{ ...me, role: isAdmin ? 'ADMIN' : 'PSM' }} psms={psms} openHistory={setHistory} onChanged={load} />}
@@ -334,6 +341,7 @@ function Shell() {
       </div>
       {history && <HistoryModal mobile={history} onClose={() => setHistory(null)} />}
     </div>
+    </PrepOpener.Provider>
     </TaskOpener.Provider>
   );
 }

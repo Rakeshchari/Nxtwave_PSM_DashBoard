@@ -15,6 +15,8 @@ import { badRequest } from './errors';
 import { S, getSetting, setSetting } from './settings';
 import { SheetAccessError, columnLetter, type CellWrite, type Tab } from './sheets';
 
+export interface TypedWrite { row: number; col: number; kind: 'text' | 'date' | 'time'; value: string | number }
+
 export const WRITER_SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/spreadsheets'];
 
 interface Stored { email: string; refreshToken: string; connectedAt: string; connectedBy: string }
@@ -107,6 +109,25 @@ export class AccountSheetWriter {
     const s = await this.sheets();
     const r: any = await this.call(id, 'read', () => s.spreadsheets.values.get({ spreadsheetId: id, range: quoteTab(tab), valueRenderOption: 'FORMATTED_VALUE' }));
     return (r.data.values ?? []) as Values;
+  }
+  /**
+   * Writes cells with a type: plain text (kept literally, never a formula), or a real date / time number with the sheet's
+   * own display pattern. Only the value (and number format of date/time cells) is touched; dropdown rules stay.
+   */
+  async writeTyped(id: string, tab: string, cells: TypedWrite[]) {
+    const s = await this.sheets();
+    const sheetId = Number((await this.tabs(id)).find((t) => t.title === tab)?.sheetId);
+    if (!Number.isFinite(sheetId)) throw new SheetAccessError(`Tab "${tab}" not found in ${id}.`);
+    const requests = cells.map((c) => ({
+      updateCells: {
+        range: { sheetId, startRowIndex: c.row - 1, endRowIndex: c.row, startColumnIndex: c.col - 1, endColumnIndex: c.col },
+        rows: [{ values: [c.kind === 'text'
+          ? { userEnteredValue: c.value === '' ? {} : { stringValue: String(c.value) } }
+          : { userEnteredValue: { numberValue: Number(c.value) }, userEnteredFormat: { numberFormat: { type: c.kind === 'date' ? 'DATE' : 'TIME', pattern: c.kind === 'date' ? 'dd-mm-yyyy' : 'h:mm AM/PM' } } }] }],
+        fields: c.kind === 'text' ? 'userEnteredValue' : 'userEnteredValue,userEnteredFormat.numberFormat',
+      },
+    }));
+    await this.call(id, 'write to', () => s.spreadsheets.batchUpdate({ spreadsheetId: id, requestBody: { requests } }));
   }
   async writeCells(id: string, tab: string, cells: CellWrite[]) {
     const s = await this.sheets();

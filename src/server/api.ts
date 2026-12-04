@@ -19,6 +19,7 @@ import * as pool from './pool';
 import { S, getSetting, setSetting } from './settings';
 import { previewMapping, runSync } from './sync';
 import * as tasks from './tasks';
+import * as prep from './prep';
 
 export interface ApiRequest {
   method: string;
@@ -100,6 +101,16 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     return ok({ marked: await markRead(me, body.ids === 'ALL' ? 'ALL' : body.ids) });
   }
 
+  if (a === 'prep') {
+    if (!b && m === 'GET') return ok(await prep.listPrep(me, { viewAs: req.query.get('viewAs') }));
+    const key = decodeURIComponent(b ?? '');
+    if (!key || key.length > 100) throw badRequest('Invalid row.');
+    if (!c && m === 'GET') return ok(await prep.getPrep(me, key));
+    if (c === 'submit' && m === 'POST') return ok(await prep.submitPrep(me, key, body && typeof body === 'object' ? body : {}));
+    if (c === 'retry' && m === 'POST') return ok(await prep.retryPrepWrite(me, key));
+    throw notFound();
+  }
+
   if (a === 'tasks') {
     if (!b && m === 'GET') return ok(await tasks.listTasks(me, req.query.get('viewAs')));
     const key = decodeURIComponent(b ?? '');
@@ -179,6 +190,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
       if (m === 'POST') {
         const r = await ga.connectWriter(String(body.code ?? ''), me.email);
         await (await import('./tasks')).syncTasks(undefined, true).catch(() => null); // write anything that was waiting
+        await (await import('./prep')).syncPrep(undefined, true).catch(() => null);
         return ok(r);
       }
       if (m === 'DELETE') return ok(await ga.disconnectWriter());

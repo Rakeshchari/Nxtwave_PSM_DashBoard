@@ -186,7 +186,7 @@ export async function updateCompany(caller: Caller, id: string, input: Row) {
 
 export async function getAdminSettings(caller: Caller) {
   requireAdmin(caller);
-  const keys = [S.MAIN_SPREADSHEET_ID, S.MAIN_SHEET_NAME, S.ASSIGNMENT_SHEET_ID, S.ASSIGNMENT_SHEET_TAB, S.TASK_SHEET_ID, S.TASK_SHEET_TAB, S.COMPANY_FROM_MONTH,
+  const keys = [S.MAIN_SPREADSHEET_ID, S.MAIN_SHEET_NAME, S.ASSIGNMENT_SHEET_ID, S.ASSIGNMENT_SHEET_TAB, S.TASK_SHEET_ID, S.TASK_SHEET_TAB, S.COMPANY_FROM_MONTH, S.DRILL_TAB, S.DRILL_LAST_READ, S.DRILL_LAST_ERROR,
     S.TASK_LAST_READ, S.TASK_LAST_ERROR, S.LAST_POLL_AT, S.LAST_FULL_AT];
   const out: Record<string, string> = {};
   for (const k of keys) out[k] = await getSetting(k);
@@ -203,6 +203,11 @@ export async function saveAdminSettings(caller: Caller, input: Record<string, st
   if (input.mainSheetName !== undefined) await setSetting(S.MAIN_SHEET_NAME, cellText(input.mainSheetName));
   if (input.assignmentSheet !== undefined) await setSetting(S.ASSIGNMENT_SHEET_ID, idOf(input.assignmentSheet));
   if (input.assignmentTab !== undefined) await setSetting(S.ASSIGNMENT_SHEET_TAB, cellText(input.assignmentTab));
+  if (input.drillTab !== undefined && cellText(input.drillTab) !== (await getSetting(S.DRILL_TAB))) {
+    await setSetting(S.DRILL_TAB, cellText(input.drillTab));
+    await setSetting(S.DRILL_MODIFIED, ''); // read the newly chosen tab on the next check
+    await setSetting(S.DRILL_BASELINE, ''); // a different tab: what is in it now is history
+  }
   if (input.companyFromMonth !== undefined) {
     const m = monthIndex(input.companyFromMonth);
     if (m < 0) throw badRequest('Enter a month such as Dec or December.');
@@ -270,12 +275,19 @@ export async function previewSheetTab(caller: Caller, kind: string, link: string
   try { values = await sheetSource().values(id, tab); } catch (e: any) { throw badRequest(e?.message ?? String(e)); }
   const rows = Math.max(0, values.length - 1);
   const header = (values.find((r) => (r ?? []).some((c) => cellText(c))) ?? []).map((h) => cellText(h)).filter(Boolean).slice(0, 40);
-  if (kind !== 'main' && kind !== 'task') throw badRequest('Unknown sheet kind.');
+  if (kind !== 'main' && kind !== 'task' && kind !== 'drill') throw badRequest('Unknown sheet kind.');
   try {
     if (kind === 'main') {
       const { planMainSheetImport } = await import('@/core');
       const plan = planMainSheetImport(values, () => '', [], 1, '');
       return { ok: true, rows, header, summary: `${plan.configs.length} compan${plan.configs.length === 1 ? 'y' : 'ies'} found${plan.skipped.length ? `, ${plan.skipped.length} row(s) skipped` : ''}.` };
+    }
+    if (kind === 'drill') {
+      const { parsePrepSheet, userMatcher } = await import('./prep');
+      const p = parsePrepSheet(values);
+      const who = await userMatcher();
+      const unknown = Array.from(new Set(p.rows.flatMap((r) => who.unknown(r.v.prepBy))));
+      return { ok: true, rows, header, summary: `${p.rows.length} interview row(s) found; ${p.rows.filter((r) => r.v.prepBy).length} have "Prep given by".`, unknownMentors: unknown.slice(0, 12), warnings: p.warnings.slice(0, 5) };
     }
     const { parseTaskSheet } = await import('./tasks');
     const p = parseTaskSheet(values);

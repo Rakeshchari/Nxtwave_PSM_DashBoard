@@ -28,6 +28,7 @@ export interface SyncResult {
   status: string; runId?: string; companies: CompanyRun[]; unchanged: number; forcedFullRead: boolean;
   imported: string[]; onboarded: string[]; setupErrors: string[];
   tasks?: import('./tasks').TaskSyncResult;
+  prep?: import('./prep').PrepSyncResult;
 }
 
 const ST = CONFIG.SYNC_STATUS;
@@ -240,6 +241,10 @@ export async function runSync(opts: { mode: 'quick' | 'full'; companyId?: string
       const { syncTasks } = await import('./tasks');
       result.tasks = await syncTasks(src, opts.mode === 'full');
       if (result.tasks.error) result.setupErrors.push('Task sheet: ' + result.tasks.error);
+      // Phase 3: interview prep rows of the same PSM sheet ("Prep given by" → notify the PSM; pending write-backs retried).
+      const { syncPrep } = await import('./prep');
+      result.prep = await syncPrep(src, opts.mode === 'full');
+      if (result.prep.error) result.setupErrors.push('Drill-down tab: ' + result.prep.error);
     }
 
     const students = await loadStudents();

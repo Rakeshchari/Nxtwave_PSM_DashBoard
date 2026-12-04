@@ -7,6 +7,7 @@ import { Avatar, CountUp, Empty, Person, Pill, Transition, colorFor, initials, o
 
 /** Opens a shortlisting task (Phase 2); provided by the App shell so every feed can link to a task. */
 export const TaskOpener = createContext<(key: string) => void>(() => {});
+export const PrepOpener = createContext<(key: string) => void>(() => {});
 
 export type Filters = { q: string; company: string; overall: string; group: string };
 export const NO_FILTERS: Filters = { q: '', company: '', overall: '', group: '' };
@@ -161,6 +162,28 @@ function companyParts(c: any): Part[] {
 // ====================================================================== Notifications
 export function FeedItem({ n, openHistory, allScope, markRead }: { n: any; openHistory: (m: string) => void; allScope: boolean; markRead: (ids: string[]) => void }) {
   const openTask = useContext(TaskOpener);
+  const openPrep = useContext(PrepOpener);
+  if (n.type === 'PREP_ASSIGNED') {
+    return (
+      <div className={'feed-item tone-warn' + (n.read ? '' : ' unread')}>
+        <div className="ico"><Icon name="clock" size={17} /></div>
+        <div className="what">
+          <div className="line1">
+            <button className="link" style={{ color: 'var(--text)' }} onClick={() => n.prepKey && openPrep(n.prepKey)}>{n.candidate || 'Candidate'}</button>
+            <span className="muted" style={{ fontWeight: 500 }}> · {n.company} · interview prep</span>
+          </div>
+          <div className="line2">{n.mobile ? `${n.mobile} · ` : ''}{n.stage || 'Interview'}{n.next ? <> · <b style={{ fontWeight: 600, color: 'var(--text)' }}>status: {n.next}</b></> : null}</div>
+          <div className="meta">{String(n.message || '').replace(/^Prep request: [^·]*· [^—·]*(— )?/, '')}</div>
+          <div className="meta">{[allScope ? `PSM: ${n.psm}` : '', fmtDateTime(n.createdAt)].filter(Boolean).join(' · ')}</div>
+          {n.prepKey && <div className="action"><button className="link small" onClick={() => openPrep(n.prepKey)}>Open prep — interview details, update the sheet</button></div>}
+        </div>
+        <div className="when">
+          <span title={fmtDateTime(n.createdAt)}>{ago(n.createdAt)}</span>
+          {!n.read && <button className="btn ghost sm" onClick={() => markRead([n.id])}>Mark read</button>}
+        </div>
+      </div>
+    );
+  }
   if (n.type === 'TASK_ASSIGNED') {
     return (
       <div className={'feed-item tone-info' + (n.read ? '' : ' unread')}>
@@ -222,7 +245,7 @@ export function Notifications({ data, openHistory, allScope, markRead }: Common 
   const term = q.trim().toLowerCase();
   const list = (data.notifications as any[]).filter((n) => {
     if (filter === 'unread' && n.read) return false;
-    if (kind && (n.type === 'TASK_ASSIGNED' ? 'Task' : n.type === 'NEW_APPLICATION' ? 'New' : outcomeOf(n.next) || 'Other') !== kind) return false;
+    if (kind && (n.type === 'TASK_ASSIGNED' ? 'Task' : n.type === 'PREP_ASSIGNED' ? 'Prep' : n.type === 'NEW_APPLICATION' ? 'New' : outcomeOf(n.next) || 'Other') !== kind) return false;
     if (term && ![n.candidate, n.mobile, n.company, n.role, n.stage, n.next, n.psm].join(' ').toLowerCase().includes(term)) return false;
     return true;
   });
@@ -235,7 +258,7 @@ export function Notifications({ data, openHistory, allScope, markRead }: Common 
           <button className={filter === 'unread' ? 'on' : ''} onClick={() => setFilter('unread')}>Unread {data.unreadCount ? `(${data.unreadCount})` : ''}</button>
           <button className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>All</button>
         </div>
-        {[['Task', 'Tasks'], ['Selected', 'Selected'], ['Rejected', 'Rejected'], ['OnHold', 'On hold'], ['New', 'Shortlisted']].map(([k, l]) => (
+        {[['Task', 'Tasks'], ['Prep', 'Prep'], ['Selected', 'Selected'], ['Rejected', 'Rejected'], ['OnHold', 'On hold'], ['New', 'Shortlisted']].map(([k, l]) => (
           <button key={k} className={'chip' + (kind === k ? ' on' : '')} onClick={() => setKind(kind === k ? '' : k)}>{l}{kind === k && <span className="x">×</span>}</button>
         ))}
         <input type="search" placeholder="Search candidate, company, stage…" value={q} onChange={(e) => setQ(e.target.value)} />

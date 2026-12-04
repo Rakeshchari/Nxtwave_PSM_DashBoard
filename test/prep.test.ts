@@ -1,0 +1,183 @@
+/**
+ * Phase 3: the "Edge Team drill down" tab (made-up people, real column layout, shortened).
+ * ISE picks a PSM in "Prep given by" → that PSM is notified once; the PSM records the prep / drilldown / RSA details in the
+ * portal → exactly those cells are written to the row found again by candidate + mobile + company.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { runSync } from '../src/server/sync';
+import { dateSerial, parseInterviewDate, parsePrepSheet, showTime, timeFraction, toDateInput, toTimeInput } from '../src/server/prep';
+import { expectOk, world } from './helpers';
+
+const SHEET = 'psm_sheet_000000000000000000000000000000';
+const TAB = 'Edge Team drill down';
+const HEADER = ['Product', 'Date of entry', 'PC', 'Interview Date', 'Interview Timings', 'Job ID', 'Company Name', 'Candidate Name', 'Candidate\nMobile No',
+  'Candidate Resume', 'Round Category', 'za', "Candidate's Status", 'Prep Given', 'Prep given by', 'Prep Date', 'Prep Time', 'Prep Document', 'Remarks',
+  'HubSpot Link', '', 'Company Interview Mode', 'Meeting link ', 'Interview Recording Link', 'Transcript Link', 'Drilldown link', 'Completion Date & Time',
+  'Drilldown by', 'Call Remarks', 'Remarks', 'Master Sheet Updation', 'RSA CALL by', 'Call Remarks on RSA', 'RSA Remarks', 'Links ', 'PC', 'CRM'];
+const COL = (h: string, nth = 0) => HEADER.map((x, i) => [x.replace(/\s+/g, ' ').trim(), i] as const).filter(([x]) => x === h).map(([, i]) => i)[nth];
+
+function row(candidate: string, mobile: string, company: string, by = '', extra: Record<string, string> = {}) {
+  const r = HEADER.map(() => '');
+  const set = (h: string, v: string, nth = 0) => { r[COL(h, nth)] = v; };
+  set('Product', 'Edge'); set('Date of entry', 'Dec 2, 2026'); set('Interview Date', 'Dec 4, 2026'); set('Interview Timings', '16:00 - 17:00');
+  set('Company Name', company); set('Candidate Name', candidate); set('Candidate Mobile No', mobile); set('Round Category', 'TR2');
+  set('za', 'TR1, TR2, HR'); set("Candidate's Status", 'Selected for Next round'); set('Prep given by', by);
+  for (const [h, v] of Object.entries(extra)) set(h, v);
+  return r;
+}
+async function setup(rows: string[][]) {
+  const w = await world();
+  await w.sql(`insert into psm_tracker.settings (key, value) values ('task_sheet_id', $1)`, [SHEET]);
+  w.src.add(SHEET, [{ title: TAB, values: [HEADER, ...rows] }]);
+  return w;
+}
+const prepNotes = (w: any, email: string) =>
+  w.sql(`select candidate_name, mobile, company_name, stage_name, new_status, message from psm_tracker.notifications where type = 'PREP_ASSIGNED' and psm_email = $1 order by id`, [email]);
+const K = (n: number) => encodeURIComponent('P:' + n);
+
+test('parse: duplicate "Remarks" columns, multi-line headers, spacer rows', () => {
+  const p = parsePrepSheet([HEADER, row('A', '9876500001', 'Acme', 'RAKESH'), HEADER.map(() => '')]);
+  assert.equal(p.rows.length, 1);
+  assert.equal(p.cols.prepRemarks, COL('Remarks', 0));
+  assert.equal(p.cols.ddRemarks, COL('Remarks', 1));
+  assert.equal(p.cols.mobile, COL('Candidate Mobile No'));
+  assert.equal(p.cols.links, COL('Links'));
+  assert.equal(p.rows[0].key, 'P:2');
+  assert.equal(p.rows[0].v.prepBy, 'RAKESH');
+  assert.deepEqual(p.warnings, []);
+});
+
+test('dates and times: the sheet formats, serial numbers, input values', () => {
+  assert.equal(dateSerial('02-12-2026'), 46358);
+  assert.equal(dateSerial('2026-12-02'), 46358);
+  assert.equal(toDateInput('02-12-2026'), '2026-12-02');
+  assert.equal(Math.round(timeFraction('6:05 PM')! * 1440), 18 * 60 + 5);
+  assert.equal(showTime('18:05'), '6:05 PM');
+  assert.equal(toTimeInput('6:05 PM'), '18:05');
+  assert.equal(new Date(parseInterviewDate('Dec 4, 2026')!).toISOString(), '2026-12-03T18:30:00.000Z');
+  assert.equal(parseInterviewDate('04-12-2026'), parseInterviewDate('Dec 4, 2026'));
+});
+
+test('first read is history; a later "Prep given by" notifies that PSM once, with the candidate details', async () => {
+  const w = await setup([row('Old One', '9876500001', 'Acme', 'PSM 1'), row('Pending', '9876500002', 'Acme', '')]);
+  const r0 = await runSync({ mode: 'full' });
+  assert.equal(r0.prep?.notified, 0, 'history');
+  assert.equal(r0.prep?.rows, 2);
+  assert.deepEqual(await prepNotes(w, 'psm1@example.com'), []);
+
+  // ISE assigns the pending row to PSM 2 ("PSM 2" is how the sheet spells it)
+  w.at(5); w.edit(SHEET, TAB, [HEADER, row('Old One', '9876500001', 'Acme', 'PSM 1'), row('Pending', '9876500002', 'Acme', 'PSM 2')]);
+  const r1 = await runSync({ mode: 'quick' });
+  assert.equal(r1.prep?.notified, 1);
+  const n = await prepNotes(w, 'psm2@example.com');
+  assert.equal(n.length, 1);
+  assert.deepEqual([n[0].candidate_name, n[0].mobile, n[0].company_name, n[0].stage_name, n[0].new_status], ['Pending', '9876500002', 'Acme', 'TR2', 'Selected for Next round']);
+  assert.match(n[0].message, /Pending \(9876500002\) · Acme — TR2 on Dec 4, 2026 16:00 - 17:00 · rounds: TR1, TR2, HR · status: Selected for Next round/);
+
+  // nothing repeats on later checks
+  for (let i = 1; i <= 3; i++) { w.at(5 + i); await runSync({ mode: 'full' }); }
+  assert.equal((await prepNotes(w, 'psm2@example.com')).length, 1);
+
+  // a second PSM added to the same row is notified; the first is not notified again
+  w.at(20); w.edit(SHEET, TAB, [HEADER, row('Old One', '9876500001', 'Acme', 'PSM 1'), row('Pending', '9876500002', 'Acme', 'PSM 2, PSM 3')]);
+  await runSync({ mode: 'quick' });
+  assert.equal((await prepNotes(w, 'psm3@example.com')).length, 1);
+  assert.equal((await prepNotes(w, 'psm2@example.com')).length, 1);
+
+  // a new row at the bottom, assigned at once; a row whose prep is already marked given stays silent
+  w.at(30); w.edit(SHEET, TAB, [HEADER, row('Old One', '9876500001', 'Acme', 'PSM 1'), row('Pending', '9876500002', 'Acme', 'PSM 2, PSM 3'),
+    row('Fresh', '9876500004', 'Beta', 'PSM 1'), row('Done', '9876500005', 'Beta', 'PSM 1', { 'Prep Given': 'Yes' })]);
+  await runSync({ mode: 'quick' });
+  assert.deepEqual((await prepNotes(w, 'psm1@example.com')).map((x: any) => x.candidate_name), ['Fresh']);
+  // the dashboard link: notification → prep row key
+  const d = await expectOk(w.api('psm1@example.com', 'GET', 'dashboard'));
+  assert.equal(d.notifications.find((x: any) => x.type === 'PREP_ASSIGNED')?.prepKey, 'P:4');
+  assert.equal(d.prep.open, 2, 'Old One and Fresh still need prep; Done is marked given');
+});
+
+test('PSM submits prep: exactly those cells are written, formats right, and nobody is notified for it', async () => {
+  const w = await setup([row('Cand', '9876500001', 'Acme', 'PSM 1', { 'Remarks': 'ISE note', 'Job ID': 'j1' })]);
+  await runSync({ mode: 'full' });
+  w.at(5); w.edit(SHEET, TAB, [HEADER, row('Cand', '9876500001', 'Acme', 'PSM 1', { 'Remarks': 'ISE note', 'Job ID': 'j1' }), row('Other', '9876500009', 'Acme', 'PSM 1')]);
+  await runSync({ mode: 'quick' });
+  const before = JSON.stringify(w.src.files.get(SHEET)!.tabs[0].values);
+
+  const res = await expectOk(w.api('psm1@example.com', 'POST', `prep/${K(2)}/submit`, {
+    prepGiven: 'yes', prepBy: 'psm 1', prepDate: '2026-12-02', prepTime: '18:05', prepDoc: 'https://docs.google.com/document/d/abc', prepRemarks: '=cmd|calc',
+  }));
+  assert.equal(res.row.write.status, 'WRITTEN');
+  const sheet = w.src.files.get(SHEET)!.tabs[0].values as string[][];
+  const r = sheet[1];
+  assert.equal(r[COL('Prep Given')], 'Yes');
+  assert.equal(r[COL('Prep given by')], 'PSM 1');
+  assert.equal(r[COL('Prep Date')], '46358');           // a real date number (the account writer also sets dd-mm-yyyy)
+  assert.equal(Number(r[COL('Prep Time')]).toFixed(6), (1085 / 1440).toFixed(6)); // 6:05 PM as a fraction of a day
+  assert.equal(r[COL('Prep Document')], 'https://docs.google.com/document/d/abc');
+  assert.equal(r[COL('Remarks', 0)], '=cmd|calc');       // prep remarks (first "Remarks")
+  assert.equal(r[COL('Remarks', 1)], '');                // drilldown remarks untouched
+  // only the cells that differ were written (Prep given by was already PSM 1)
+  const after = JSON.parse(JSON.stringify(sheet)); const was = JSON.parse(before);
+  const diff: string[] = [];
+  after.forEach((rr: string[], i: number) => rr.forEach((v, j) => { if (v !== (was[i]?.[j] ?? '')) diff.push(`${i + 1}:${HEADER[j]}`); }));
+  assert.deepEqual(diff.sort(), ['2:Prep Date', '2:Prep Document', '2:Prep Given', '2:Prep Time', '2:Remarks']);
+  assert.equal((await prepNotes(w, 'psm1@example.com')).length, 1, 'only the Other row notified; the row written from the portal is silent');
+  // history of the row
+  const g = await expectOk(w.api('psm1@example.com', 'GET', `prep/${K(2)}`));
+  assert.equal(g.row.prepGiven, 'Yes');
+  assert.deepEqual(g.audit.map((a: any) => a.action), ['WRITTEN', 'SUBMIT']);
+});
+
+test('drilldown + RSA fields; a wrong dropdown value is refused; another PSM cannot see or edit the row', async () => {
+  const w = await setup([row('Cand', '9876500001', 'Acme', 'PSM 1')]);
+  await runSync({ mode: 'full' });
+  const ok = await expectOk(w.api('psm1@example.com', 'POST', `prep/${K(2)}/submit`, {
+    ddLink: 'https://docs.google.com/document/d/dd', ddDoneAt: 'Dec 4 & 18.00', ddBy: 'Rakesh', ddCallRemarks: 'Call Done', ddRemarks: 'Went well',
+    rsaBy: 'Gaurav', rsaCallRemarks: 'Didn\'t respond', rsaRemarks: 'retry', links: 'https://x.y/z',
+  }));
+  assert.equal(ok.row.write.status, 'WRITTEN');
+  const r = (w.src.files.get(SHEET)!.tabs[0].values as string[][])[1];
+  assert.deepEqual([r[COL('Drilldown link')], r[COL('Completion Date & Time')], r[COL('Drilldown by')], r[COL('Call Remarks')], r[COL('Remarks', 1)]],
+    ['https://docs.google.com/document/d/dd', 'Dec 4 & 18.00', 'Rakesh', 'Call Done', 'Went well']);
+  assert.deepEqual([r[COL('RSA CALL by')], r[COL('Call Remarks on RSA')], r[COL('RSA Remarks')], r[COL('Links')]], ['Gaurav', "Didn't respond", 'retry', 'https://x.y/z']);
+
+  const bad = await w.api('psm1@example.com', 'POST', `prep/${K(2)}/submit`, { prepGiven: 'maybe' });
+  assert.equal(bad.status, 400);
+  assert.equal((await w.api('psm2@example.com', 'GET', `prep/${K(2)}`)).status, 404);
+  assert.equal((await w.api('psm2@example.com', 'POST', `prep/${K(2)}/submit`, { prepGiven: 'Yes' })).status, 404);
+  const mine = await expectOk(w.api('psm2@example.com', 'GET', 'prep'));
+  assert.equal(mine.rows.length, 0);
+  const admin = await expectOk(w.api('admin@example.com', 'GET', 'prep'));
+  assert.equal(admin.rows.length, 1);
+});
+
+test('the row is found again after the sheet changed (row inserted above); a moved-away row fails clearly', async () => {
+  const w = await setup([row('Cand', '9876500001', 'Acme', 'PSM 1')]);
+  await runSync({ mode: 'full' });
+  w.at(5); w.edit(SHEET, TAB, [HEADER, row('Newcomer', '9876500008', 'Zed', ''), row('Cand', '9876500001', 'Acme', 'PSM 1')]); // someone inserted a row above
+  const ok = await expectOk(w.api('psm1@example.com', 'POST', `prep/${K(2)}/submit`, { prepGiven: 'Yes', prepRemarks: 'done' }));
+  assert.equal(ok.row.write.status, 'WRITTEN');
+  const v = w.src.files.get(SHEET)!.tabs[0].values as string[][];
+  assert.equal(v[2][COL('Prep Given')], 'Yes');
+  assert.equal(v[1][COL('Prep Given')], '', 'the inserted row is untouched');
+
+  w.edit(SHEET, TAB, [HEADER, row('Newcomer', '9876500008', 'Zed', '')]); // the candidate's row is gone
+  const gone = await expectOk(w.api('psm1@example.com', 'POST', `prep/${K(2)}/submit`, { prepGiven: 'DNP' }));
+  assert.equal(gone.row.write.status, 'FAILED');
+  assert.match(gone.row.write.error, /no longer in the sheet/);
+});
+
+test('no write access yet: the update is kept as PENDING and written by a later check', async () => {
+  const w = await setup([row('Cand', '9876500001', 'Acme', 'PSM 1')]);
+  await runSync({ mode: 'full' });
+  w.src.canWrite = false;
+  const res = await expectOk(w.api('psm1@example.com', 'POST', `prep/${K(2)}/submit`, { prepGiven: 'Yes', prepRemarks: 'later' }));
+  assert.equal(res.row.write.status, 'PENDING');
+  assert.equal(res.row.prepGiven, 'Yes', 'the pending value is what the PSM sees');
+  assert.equal((w.src.files.get(SHEET)!.tabs[0].values as string[][])[1][COL('Prep Given')], '');
+  w.src.canWrite = true; w.at(5);
+  await runSync({ mode: 'quick' });
+  assert.equal((w.src.files.get(SHEET)!.tabs[0].values as string[][])[1][COL('Prep Given')], 'Yes');
+  const g = await expectOk(w.api('psm1@example.com', 'GET', `prep/${K(2)}`));
+  assert.equal(g.row.write.status, 'WRITTEN');
+});
