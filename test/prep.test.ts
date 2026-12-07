@@ -11,6 +11,8 @@ import { expectOk, world } from './helpers';
 
 const SHEET = 'psm_sheet_000000000000000000000000000000';
 const TAB = 'Edge Team drill down';
+const _d = new Date(Date.now() + 86_400_000); // tomorrow, so the interview is always "upcoming" whenever the tests run
+const SOON = `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][_d.getMonth()]} ${_d.getDate()}, ${_d.getFullYear()}`;
 const HEADER = ['Product', 'Date of entry', 'PC', 'Interview Date', 'Interview Timings', 'Job ID', 'Company Name', 'Candidate Name', 'Candidate\nMobile No',
   'Candidate Resume', 'Round Category', 'za', "Candidate's Status", 'Prep Given', 'Prep given by', 'Prep Date', 'Prep Time', 'Prep Document', 'Remarks',
   'HubSpot Link', '', 'Company Interview Mode', 'Meeting link ', 'Interview Recording Link', 'Transcript Link', 'Drilldown link', 'Completion Date & Time',
@@ -20,7 +22,7 @@ const COL = (h: string, nth = 0) => HEADER.map((x, i) => [x.replace(/\s+/g, ' ')
 function row(candidate: string, mobile: string, company: string, by = '', extra: Record<string, string> = {}) {
   const r = HEADER.map(() => '');
   const set = (h: string, v: string, nth = 0) => { r[COL(h, nth)] = v; };
-  set('Product', 'Edge'); set('Date of entry', 'Dec 2, 2026'); set('Interview Date', 'Dec 4, 2026'); set('Interview Timings', '16:00 - 17:00');
+  set('Product', 'Edge'); set('Date of entry', 'Dec 2, 2026'); set('Interview Date', SOON); set('Interview Timings', '16:00 - 17:00');
   set('Company Name', company); set('Candidate Name', candidate); set('Candidate Mobile No', mobile); set('Round Category', 'TR2');
   set('za', 'TR1, TR2, HR'); set("Candidate's Status", 'Selected for Next round'); set('Prep given by', by);
   for (const [h, v] of Object.entries(extra)) set(h, v);
@@ -73,7 +75,7 @@ test('first read is history; a later "Prep given by" notifies that PSM once, wit
   const n = await prepNotes(w, 'psm2@example.com');
   assert.equal(n.length, 1);
   assert.deepEqual([n[0].candidate_name, n[0].mobile, n[0].company_name, n[0].stage_name, n[0].new_status], ['Pending', '9876500002', 'Acme', 'TR2', 'Selected for Next round']);
-  assert.match(n[0].message, /Pending \(9876500002\) · Acme — TR2 on Dec 4, 2026 16:00 - 17:00 · rounds: TR1, TR2, HR · status: Selected for Next round/);
+  assert.ok(n[0].message.includes(`Pending (9876500002) · Acme — TR2 on ${SOON} 16:00 - 17:00 · rounds: TR1, TR2, HR · status: Selected for Next round`), n[0].message);
 
   // nothing repeats on later checks
   for (let i = 1; i <= 3; i++) { w.at(5 + i); await runSync({ mode: 'full' }); }

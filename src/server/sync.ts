@@ -220,6 +220,40 @@ export function companyNeedsRead(cfg: Row, modifiedAt: string, lost = false): bo
   return modifiedAt > timestampText(cfg.Source_Modified_At);
 }
 
+/**
+ * Instant path (called by the Apps Script webhook when someone edits the PSM sheet): reads only the task sheet and the
+ * drill-down tab. Several edits in a row are merged: while one check runs, further calls wait and then share one more pass.
+ * Never writes to any sheet by itself beyond what syncTasks/syncPrep already do (retrying portal write-backs that were pending).
+ */
+const hook = globalThis as unknown as { __psmHook?: { running: boolean; again: boolean } };
+export async function syncPsmSheet(src?: SheetSource): Promise<{ ran: boolean; tasks?: string; prep?: string }> {
+  const st = (hook.__psmHook ??= { running: false, again: false });
+  if (st.running) { st.again = true; return { ran: false }; }   // the running pass will do one more round
+  st.running = true;
+  try {
+    let out: { ran: boolean; tasks?: string; prep?: string } = { ran: false };
+    do {
+      st.again = false;
+      let lease: string | false = false;
+      for (let i = 0; i < 8 && !lease; i++) {                 // a full check may hold the lease for a while
+        lease = await acquireLease(3 * 60);
+        if (!lease) await new Promise((r) => setTimeout(r, 2500));
+      }
+      if (!lease) return out;                                  // the 1-minute timer will pick it up
+      try {
+        await ensureDefaults();
+        const s = src ?? (await withAccountFallback(sheetSource()));
+        const { syncTasks } = await import('./tasks');
+        const { syncPrep } = await import('./prep');
+        const t = await syncTasks(s, false);
+        const p = await syncPrep(s, false);
+        out = { ran: true, tasks: t.error || 'ok', prep: p.error || 'ok' };
+      } finally { await releaseLease(lease); }
+    } while (st.again);
+    return out;
+  } finally { st.running = false; }
+}
+
 export async function runSync(opts: { mode: 'quick' | 'full'; companyId?: string; src?: SheetSource }): Promise<SyncResult> {
   const src = opts.src ?? (await withAccountFallback(sheetSource()));
   const lease = await acquireLease(3 * 60);

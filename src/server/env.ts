@@ -35,6 +35,8 @@ export const env = {
   get allowedDomains() { return list('ALLOWED_EMAIL_DOMAINS'); },
   /** Shared secret for POST /api/cron/sync (external scheduler). */
   get cronSecret() { return read('CRON_SECRET'); },
+  /** Shared secret for POST /api/hooks/sheet-changed (the Apps Script in the PSM sheet). */
+  get hookSecret() { return read('SHEET_HOOK_SECRET'); },
   /** 'off' disables the in-process background checker (e.g. when only an external cron is used). */
   get syncWorker() { return read('SYNC_WORKER') !== 'off'; },
   get syncIntervalSeconds() { return Math.max(30, Number(read('SYNC_INTERVAL_SECONDS')) || 60); },

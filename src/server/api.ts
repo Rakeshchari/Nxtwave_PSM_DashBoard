@@ -17,7 +17,7 @@ import { env } from './env';
 import { HttpError, badRequest, forbidden, notFound } from './errors';
 import * as pool from './pool';
 import { S, getSetting, setSetting } from './settings';
-import { previewMapping, runSync } from './sync';
+import { previewMapping, runSync, syncPsmSheet } from './sync';
 import * as tasks from './tasks';
 import * as prep from './prep';
 
@@ -60,7 +60,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
   const m = req.method.toUpperCase();
   const body = req.body ?? {};
 
-  if (m !== 'GET' && !(a === 'cron') && req.header('x-psm-request') !== '1') throw forbidden('Missing request header.');
+  if (m !== 'GET' && !(a === 'cron' || a === 'hooks') && req.header('x-psm-request') !== '1') throw forbidden('Missing request header.');
 
   // ---------------------------------------------------------------- public
   if (a === 'health' && m === 'GET') {
@@ -85,6 +85,13 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     if (!env.cronSecret || !safeEqual(auth, `Bearer ${env.cronSecret}`)) return { status: 401, body: { error: 'Unauthorized' } };
     const r = await runSync({ mode: body.mode === 'full' ? 'full' : 'quick' });
     return ok({ status: r.status, read: r.companies.length, unchanged: r.unchanged });
+  }
+
+  if (a === 'hooks' && b === 'sheet-changed' && m === 'POST') {
+    const auth = req.header('authorization') ?? '';
+    if (!env.hookSecret || !safeEqual(auth, `Bearer ${env.hookSecret}`)) return { status: 401, body: { error: 'Unauthorized' } };
+    const r = await syncPsmSheet();
+    return ok({ ran: r.ran });
   }
 
   // ---------------------------------------------------------------- signed in
