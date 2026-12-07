@@ -164,7 +164,7 @@ export function CompaniesAdmin({ onChanged }: { onChanged: () => void }) {
       </div>
       {!rows ? <Empty>Loading…</Empty> : !rows.filter((c) => showOld || !c.legacy).length ? <Empty>No company sheets are being watched yet. They appear here when an ISE fills the Company Sheet Link of a {watch?.from ?? 'Dec'}+ row in the Main Spreadsheet.</Empty> : (
         <div className="panel table-wrap"><table>
-          <thead><tr><th>Company</th><th>Monitoring</th><th>Format</th><th>Last check</th><th>Last result</th><th>Pool / ignored</th><th>Problems</th><th></th></tr></thead>
+          <thead><tr><th>Company</th><th>Monitoring</th><th>Format</th><th>Last check</th><th>Last result</th><th>Pool / ignored</th><th>Problems</th><th className="act-col"></th></tr></thead>
           <tbody>{rows.filter((c) => showOld || !c.legacy).map((c) => {
             const status = (c.lastSyncStatus || '').split(' ')[0];
             return (
@@ -176,12 +176,11 @@ export function CompaniesAdmin({ onChanged }: { onChanged: () => void }) {
                 <td className="small">{c.lastCheckedAt ? fmtDateTime(c.lastCheckedAt) : 'never'}</td>
                 <td>{status ? <Pill label={status} /> : '—'}</td>
                 <td className="num small">{c.lastRun ? `${c.lastRun.records} / ${c.lastRun.ignored}` : '—'}</td>
-                <td className="small" style={{ maxWidth: 340, overflowWrap: 'anywhere' }}>
-                  {c.lastRun?.errors && /FAILED/.test(status) && <div style={{ color: 'var(--bad)' }}>{c.lastRun.errors}</div>}
-                  {/^FAILED/.test(c.autoSetup) && <div style={{ color: 'var(--bad)' }}>Auto-setup: {c.autoSetup.replace(/^FAILED:\s*/, '')}</div>}
-                  {c.lastRun?.warnings && <div className="muted" style={{ whiteSpace: 'pre-line' }}>{c.lastRun.warnings}</div>}
+                <td className="small problems">
+                  {c.lastRun?.errors && /FAILED/.test(status) && <div className="clamp" style={{ color: 'var(--bad)' }} title={c.lastRun.errors}>{c.lastRun.errors}</div>}
+                  {c.lastRun?.warnings && <div className="clamp muted" title={c.lastRun.warnings}>{c.lastRun.warnings}</div>}
                 </td>
-                <td><div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', minWidth: 120 }}>
+                <td className="act-col"><div style={{ display: 'flex', gap: 6 }}>
                   <button className="btn ghost sm" disabled={!!busy} onClick={() => runSync(c.id, 'full')}>{busy === c.id ? '…' : 'Run'}</button>{' '}
                   <button className="btn ghost sm" onClick={() => openPreview(c)}>Preview</button>{' '}
                   <button className="btn ghost sm" onClick={() => setEdit({ ...c })}>Edit</button>

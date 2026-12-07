@@ -739,3 +739,9 @@ tbody tr:nth-child(n+2) { animation-delay: .02s; } tbody tr:nth-child(n+5) { ani
 }
 @media (min-width: 861px) and (max-width: 1250px) { .live { font-size: 0; gap: 0; padding: 8px; } .live i { margin: 0; } }
 .subsheet { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 10px; }
+
+/* Companies & sync: long problem text is clipped (full text on hover) and the action buttons stay visible on the right */
+.problems { width: 260px; max-width: 260px; }
+.problems .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.table-wrap td.act-col, .table-wrap th.act-col { position: sticky; right: 0; background: var(--card); box-shadow: -10px 0 14px -12px rgba(0,0,0,.35); z-index: 1; }
+.act-col > div { flex-wrap: nowrap; white-space: nowrap; }
