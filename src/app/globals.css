@@ -768,3 +768,11 @@ tbody tr:nth-child(n+2) { animation-delay: .02s; } tbody tr:nth-child(n+5) { ani
 .tf .seg button.on { background: var(--accent); color: #fff; box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 45%, transparent); }
 .tf-chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .tf-chips .chip:disabled { opacity: .45; cursor: default; }
+
+.day-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 20px; align-items: start; }
+.day-form .field, .day-form .dur-box { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.day-form .lbl { font-size: 12px; font-weight: 550; color: var(--text-2); }
+.day-form .dur-box { justify-content: flex-start; padding: 10px 14px; border: 1px dashed var(--line); border-radius: 14px; background: var(--card-2); align-self: stretch; }
+.day-form .dur-box b { font-size: 26px; line-height: 1.1; }
+.day-form .note { grid-column: 1 / -1; }
+@media (max-width: 800px) { .day-form { grid-template-columns: 1fr; } }

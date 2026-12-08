@@ -149,7 +149,7 @@ export function DayPlanPage({ scopeAs, adminView, myEmail, stamp }: { scopeAs: s
       {res.canEdit && (
         <form className="panel pad" onSubmit={submit} style={{ marginTop: 16 }}>
           <h3 style={{ marginTop: 0 }}>{editId ? 'Change this entry' : 'Add what you worked on'}</h3>
-          <div className="form-grid">
+          <div className="day-form">
             <label className="field">What
               <select value={form.kind} onChange={set('kind')}>{res.options.kinds.map((k: string) => <option key={k}>{k}</option>)}</select></label>
             <label className="field">Company (optional)
@@ -157,15 +157,15 @@ export function DayPlanPage({ scopeAs, adminView, myEmail, stamp }: { scopeAs: s
               <datalist id="day-companies">{res.options.companies.map((c: string) => <option key={c} value={c} />)}</datalist></label>
             <label className="field">{COUNT_KINDS.includes(form.kind) ? (form.kind === 'Screening calls' ? 'How many calls' : 'How many candidates') : 'Number (optional)'}
               <input type="number" min={0} max={999} value={form.count} onChange={set('count')} placeholder="optional" /></label>
-            <div className="field">Started
+            <div className="field tfield"><span className="lbl">Started</span>
               <TimeField value={form.start} onChange={(v) => setForm((f) => ({ ...f, start: v }))} onNow={() => setForm((f) => ({ ...f, start: nowHM() }))}
                 extra={lastEnd ? <button type="button" className="chip" onClick={() => setForm((f) => ({ ...f, start: lastEnd }))}>After last ({lastEnd})</button> : null} /></div>
-            <div className="field">Finished
+            <div className="field tfield"><span className="lbl">Finished</span>
               <TimeField value={form.end} live={endLive} onChange={(v) => { setEndLive(false); setForm((f) => ({ ...f, end: v })); }} onNow={() => { setEndLive(true); setForm((f) => ({ ...f, end: nowHM() })); }} /></div>
-            <div className="field dur-box"><span>Time taken</span>
+            <div className="dur-box"><span className="lbl">Time taken</span>
               <b className={'tnum' + (minutes !== null && minutes <= 0 ? ' bad' : '')}>{minutes === null ? '—' : minutes > 0 ? dur(minutes) : 'check the times'}</b>
-              <span className="small muted">this is what goes into the sheet</span></div>
-            <label className="field" style={{ gridColumn: '1 / -1' }}>Note (optional)
+              <span className="small muted">goes into the sheet</span></div>
+            <label className="field note">Note (optional)
               <input type="text" maxLength={300} value={form.note} onChange={set('note')} placeholder="e.g. DevOps TR1, github + deploy links" /></label>
           </div>
           <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
