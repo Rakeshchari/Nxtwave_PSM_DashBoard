@@ -183,3 +183,19 @@ test('no write access yet: the update is kept as PENDING and written by a later 
   const g = await expectOk(w.api('psm1@example.com', 'GET', `prep/${K(2)}`));
   assert.equal(g.row.write.status, 'WRITTEN');
 });
+
+test('a row typed cell by cell (company and "Prep given by" filled after the name) still notifies', async () => {
+  const w = await setup([row('Old One', '9876500001', 'Acme', 'PSM 1')]);
+  await w.sql(`update psm_tracker.users set aliases = 'RAKESH' where email = 'psm1@example.com'`);
+  await runSync({ mode: 'full' });                                              // baseline
+  w.at(10); w.edit(SHEET, TAB, [HEADER, row('Old One', '9876500001', 'Acme', 'PSM 1'), row('Ketan', '8955051159', '')]);
+  await runSync({ mode: 'quick' });                                             // first seen with the company still blank
+  assert.equal((await prepNotes(w, 'psm1@example.com')).length, 0);
+  w.at(12); w.edit(SHEET, TAB, [HEADER, row('Old One', '9876500001', 'Acme', 'PSM 1'), row('Ketan', '8955051159', 'NxtWave - AI Product Engineer', 'RAKESH')]);
+  await runSync({ mode: 'quick' });
+  const n = await prepNotes(w, 'psm1@example.com');
+  assert.equal(n.length, 1);
+  assert.equal(n[0].candidate_name, 'Ketan');
+  const rows = await w.sql(`select present, company_name from psm_tracker.prep_rows where candidate_name = 'Ketan'`);
+  assert.deepEqual(rows.map((r: any) => [r.present, r.company_name]), [[true, 'NxtWave - AI Product Engineer']]);
+});

@@ -217,7 +217,11 @@ export async function syncPrep(src: SheetSource = sheetSource(), force = false):
     const inserts: unknown[][] = [];
     const sameIdentity = (e: any, v: Record<PrepField, string>) => {
       const low = (x: unknown) => cellText(x).toLowerCase();
-      return low(e.company_name) === low(v.company) && low(e.candidate_name) === low(v.candidate) && cellText(e.mobile) === cellText(normalizeMobile(v.mobile).value || v.mobile);
+      // A field that was still blank when the row was first seen (the ISE types the row cell by cell) being filled in is an edit,
+      // not a moved row. Only a filled field that changes to something else means the rows were shifted.
+      const filled = (before: string, after: string) => before === '' || before === after;
+      return filled(low(e.company_name), low(v.company)) && filled(low(e.candidate_name), low(v.candidate))
+        && filled(cellText(e.mobile), cellText(normalizeMobile(v.mobile).value || v.mobile));
     };
 
     for (const r of parsed.rows) {
