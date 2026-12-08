@@ -274,6 +274,8 @@ export async function runSync(opts: { mode: 'quick' | 'full'; companyId?: string
       if (CONFIG.AUTO_ENABLE_NEW_COMPANIES) {
         try { result.onboarded.push(...(await onboardNewCompanies(src))); } catch (e: any) { result.setupErrors.push('Auto-setup: ' + e.message); }
       }
+      // The "All companies" tab: mirror of the Main sheet's job list (read-only; reads only when the sheet changed).
+      try { await (await import('./crp')).syncCrp(src, { force: opts.mode === 'full' }); } catch (e: any) { result.setupErrors.push('All companies: ' + e.message); }
       // Phase 2: the PSM task sheet (new companies → notify the picked PSM; pending write-backs retried).
       const { syncTasks } = await import('./tasks');
       result.tasks = await syncTasks(src, opts.mode === 'full');

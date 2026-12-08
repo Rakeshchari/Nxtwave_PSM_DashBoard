@@ -22,6 +22,7 @@ import { previewMapping, runSync, syncPsmSheet } from './sync';
 import * as tasks from './tasks';
 import * as prep from './prep';
 import * as dayplan from './dayplan';
+import * as crp from './crp';
 
 export interface ApiRequest {
   method: string;
@@ -111,6 +112,10 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     return ok({ marked: await markRead(me, body.ids === 'ALL' ? 'ALL' : body.ids) });
   }
 
+  if (a === 'crp' && m === 'GET') {
+    if (!b) return ok(await crp.crpList());
+    return ok(await crp.crpDetail(decodeURIComponent(b)));
+  }
   if (a === 'dayplan') {
     if (!b && m === 'GET') return ok(await dayplan.getDayPlan(me, { viewAs: req.query.get('viewAs') }));
     if (b === 'entries' && !c && m === 'POST') return ok(await dayplan.addEntry(me, body));
