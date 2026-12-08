@@ -116,10 +116,17 @@ function Shell() {
       } catch { /* offline: next poll */ }
     };
     const t = setInterval(poll, POLL_MS);
-    const vis = () => { if (!document.hidden) poll(); };
+    // While the portal is open and visible, ask the server to check the sheets every 30 s (the server allows one check per
+    // 30 s for everybody and never overlaps two), so changes in sheets nobody can add a script to still show up within ~a minute.
+    const ping = async () => {
+      if (document.hidden) return;
+      try { const r = await api('POST', 'sync/check'); if (r.status !== 'RECENT') poll(); } catch { /* next time */ }
+    };
+    const t2 = setInterval(ping, 30_000);
+    const vis = () => { if (!document.hidden) { poll(); ping(); } };
     document.addEventListener('visibilitychange', vis);
     const clock = setInterval(() => setTick((x) => x + 1), 30_000);
-    return () => { clearInterval(t); clearInterval(clock); document.removeEventListener('visibilitychange', vis); };
+    return () => { clearInterval(t); clearInterval(t2); clearInterval(clock); document.removeEventListener('visibilitychange', vis); };
   }, [me, scopeAs, load, toast]);
 
   const askNotify = () => { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {}); };
