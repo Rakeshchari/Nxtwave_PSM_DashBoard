@@ -82,7 +82,7 @@ export function findDayCols(values: Values): DayCols | null {
 
 // ------------------------------------------------------------------ the cell text built from the entries
 
-interface Entry { id: string; email: string; day: string; kind: string; company: string; item_count: number | null; note: string; start_min: number; end_min: number }
+interface Entry { id: string; email: string; day: string; kind: string; company: string; item_count: number | null; note: string; start_min: number | null; end_min: number | null }
 
 export function entryLine(e: Pick<Entry, 'kind' | 'company' | 'item_count' | 'note'>): string {
   const unit = UNITS[e.kind];
@@ -171,7 +171,7 @@ async function doWriteDay(email: string, day: string, src?: SheetSource): Promis
 
     await q(`insert into psm_tracker.day_logs (email, day) values ($1, $2) on conflict do nothing`, [key, day]);
     const log = (await q(`select * from psm_tracker.day_logs where email = $1 and day = $2`, [key, day])).rows[0];
-    const entries: Entry[] = (await q(`select * from psm_tracker.day_entries where email = $1 and day = $2 order by start_min, end_min, created_at`, [key, day])).rows;
+    const entries: Entry[] = (await q(`select * from psm_tracker.day_entries where email = $1 and day = $2 order by coalesce(start_min, 99999), coalesce(end_min, 99999), created_at`, [key, day])).rows;
     const user = await loadUser(key);
     const wantStatus = cellText(log.status) !== '' || cellText(log.remarks) !== '';
     if (!entries.length && !wantStatus) { // nothing to show — and no row to create
@@ -195,7 +195,8 @@ async function doWriteDay(email: string, day: string, src?: SheetSource): Promis
         cells.push({ row, col: cols.owner, kind: 'text', value: state.ownerText || user.name });
       }
       const agendaMine = entries.map(entryLine);
-      const timeMine = entries.map((e) => showDuration(e.end_min - e.start_min));
+      // entries without times show a dash so the lines stay level with the Agenda lines; no times at all = nothing written
+      const timeMine = entries.some((e) => e.start_min != null && e.end_min != null) ? entries.map((e) => (e.start_min != null && e.end_min != null ? showDuration(e.end_min - e.start_min) : '–')) : [];
       const companyMine = uniq(entries.map((e) => cellText(e.company)));
 
       const agenda = mergeCell(isNew ? '' : cell(row, cols.agenda), log.written_agenda, agendaMine);
@@ -266,13 +267,15 @@ export async function retryPendingDay(src?: SheetSource, limit = 20): Promise<nu
 
 // ------------------------------------------------------------------ portal API
 
-const shape = (e: any) => ({ id: e.id, kind: e.kind, company: e.company, count: e.item_count, note: e.note, start: showHM(e.start_min), end: showHM(e.end_min), minutes: e.end_min - e.start_min, line: entryLine(e) });
+const shape = (e: any) => { const t = e.start_min != null && e.end_min != null; return { id: e.id, kind: e.kind, company: e.company, count: e.item_count, note: e.note, start: t ? showHM(e.start_min) : '', end: t ? showHM(e.end_min) : '', minutes: t ? e.end_min - e.start_min : 0, line: entryLine(e) }; };
 
 function clean(input: any) {
   const kind = cellText(input?.kind);
   if (!(KINDS as readonly string[]).includes(kind)) throw badRequest('Choose what you worked on.');
-  const start = parseHM(input?.start), end = parseHM(input?.end);
-  if (end <= start) throw badRequest('The end time must be after the start time.');
+  const hasS = cellText(input?.start) !== '', hasE = cellText(input?.end) !== '';
+  if (hasS !== hasE) throw badRequest('Give both the start and the finish time, or leave both empty.');
+  const start = hasS ? parseHM(input?.start) : null, end = hasE ? parseHM(input?.end) : null;
+  if (start !== null && end !== null && end <= start) throw badRequest('The end time must be after the start time.');
   const count = input?.count === '' || input?.count == null ? null : Math.floor(Number(input.count));
   if (count !== null && !(count >= 0 && count <= 999)) throw badRequest('The number must be between 0 and 999.');
   return { kind, company: cellText(input?.company).slice(0, 80), count: count || null, note: cellText(input?.note).slice(0, 300), start, end };
@@ -302,7 +305,7 @@ export async function getDayPlan(caller: Caller, opts: { viewAs?: string | null 
       return { email: p.email, name: p.name, entries: r?.n ?? 0, minutes: r?.minutes ?? 0, status: l?.status ?? '', write: l?.write_status ?? '' };
     }) };
   }
-  const entries = (await q(`select * from psm_tracker.day_entries where email = $1 and day = $2 order by start_min, end_min`, [scope, day])).rows.map(shape);
+  const entries = (await q(`select * from psm_tracker.day_entries where email = $1 and day = $2 order by coalesce(start_min, 99999), coalesce(end_min, 99999), created_at`, [scope, day])).rows.map(shape);
   const log = (await q(`select * from psm_tracker.day_logs where email = $1 and day = $2`, [scope, day])).rows[0];
   const recent = (await q(`select e.day, count(*)::int as n, sum(e.end_min - e.start_min)::int as minutes from psm_tracker.day_entries e where e.email = $1 and e.day < $2 group by e.day order by e.day desc limit 7`, [scope, day])).rows;
   return {

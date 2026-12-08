@@ -104,3 +104,15 @@ test('admin sees everyone’s day; a PSM cannot look at someone else', async () 
   const mine = await expectOk(w.api('psm2@example.com', 'GET', 'dayplan?viewAs=psm1@example.com'));
   assert.equal(mine.entries.length, 0);
 });
+
+test('times are optional: entries without times write only the task; a dash keeps lines level when only some have times', async () => {
+  const { w, sheet } = await setup();
+  const r = await expectOk(w.api('psm1@example.com', 'POST', 'dayplan/entries', { kind: 'RSA', company: 'Beta', count: 2 }));
+  assert.equal(r.writeResult.status, 'WRITTEN');
+  assert.equal(sheet()[1][4], 'RSA – Beta – 2 candidates');
+  assert.equal(sheet()[1][1] ?? '', '');
+  await expectOk(w.api('psm1@example.com', 'POST', 'dayplan/entries', E('Shortlisting', '15:00', '17:00')));
+  assert.equal(sheet()[1][4], 'Shortlisting\nRSA – Beta – 2 candidates');
+  assert.equal(sheet()[1][1], '2h\n–');
+  assert.equal((await w.api('psm1@example.com', 'POST', 'dayplan/entries', { kind: 'Other', start: '10:00' })).status, 400);
+});
