@@ -217,7 +217,10 @@ function PrepModal({ rowKey, onClose, onSaved }: { rowKey: string; onClose: () =
           <label className="field">Prep date<input type="date" value={form.prepDate ?? ''} onChange={set('prepDate')} /></label>
           <label className="field">Prep time<input type="time" value={form.prepTime ?? ''} onChange={set('prepTime')} /></label>
           <label className="field" style={{ gridColumn: '1 / -1' }}>Prep document
-            <input type="text" value={form.prepDoc ?? ''} onChange={set('prepDoc')} placeholder="https://docs.google.com/document/…" /></label>
+            <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input type="text" style={{ flex: 1 }} value={form.prepDoc ?? ''} onChange={set('prepDoc')} placeholder="https://docs.google.com/document/…" />
+              {isUrl((form.prepDoc ?? '').trim()) && <a className="btn ghost" href={(form.prepDoc ?? '').trim()} target="_blank" rel="noreferrer"><Icon name="arrow" size={14} /> Open</a>}
+            </span></label>
           <label className="field" style={{ gridColumn: '1 / -1' }}>Remarks
             <textarea rows={3} value={form.prepRemarks ?? ''} onChange={set('prepRemarks')} placeholder="What was covered, how the candidate responded…" /></label>
         </div>

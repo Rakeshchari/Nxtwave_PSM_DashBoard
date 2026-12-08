@@ -1,5 +1,6 @@
 'use client';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from './icons';
 
 export function Pill({ label, kind }: { label?: string; kind?: string }) {
@@ -13,7 +14,8 @@ export function Modal({ onClose, children, narrow }: { onClose: () => void; chil
     document.addEventListener('keydown', k);
     return () => document.removeEventListener('keydown', k);
   }, [onClose]);
-  return (
+  // Rendered on <body> so the page's entrance animation can never confine the full-screen overlay to a strip of the page.
+  const view = (
     <div className="modal" role="dialog" aria-modal="true" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className={'modal-box' + (narrow ? ' narrow' : '')}>
         <button className="modal-close" aria-label="Close" onClick={onClose}>×</button>
@@ -21,6 +23,7 @@ export function Modal({ onClose, children, narrow }: { onClose: () => void; chil
       </div>
     </div>
   );
+  return typeof document === 'undefined' ? view : createPortal(view, document.body);
 }
 
 type Toast = { id: number; text: string; error?: boolean };
