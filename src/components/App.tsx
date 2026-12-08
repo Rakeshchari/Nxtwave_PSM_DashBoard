@@ -329,7 +329,7 @@ function Shell() {
               {tab === 'overview' && <Overview data={data} openHistory={setHistory} allScope={allScope} go={go} markRead={markRead} me={me} />}
               {tab === 'tasks' && <Tasks key={mode + scopeAs} scopeAs={scopeAs} adminView={isAdmin} stamp={data.generatedAt} onChanged={load} openKey={taskKey} setOpenKey={setTaskKey} />}
               {tab === 'prep' && <PrepPage key={mode + scopeAs} scopeAs={scopeAs} adminView={isAdmin} stamp={data.generatedAt} onChanged={load} openKey={prepKey} setOpenKey={setPrepKey} />}
-              {tab === 'dayplan' && <DayPlanPage key={mode + scopeAs} scopeAs={scopeAs} stamp={data.generatedAt} />}
+              {tab === 'dayplan' && <DayPlanPage key={mode + scopeAs} scopeAs={scopeAs} adminView={isAdmin} myEmail={me.email} stamp={data.generatedAt} />}
               {tab === 'notifications' && <Notifications data={data} openHistory={setHistory} allScope={allScope} markRead={markRead} />}
               {tab === 'candidates' && <Candidates data={data} openHistory={setHistory} allScope={allScope} filters={filters} setFilters={setFilters} />}
               {tab === 'pool' && <Pool key={mode} me={{ ...me, role: isAdmin ? 'ADMIN' : 'PSM' }} psms={psms} openHistory={setHistory} onChanged={load} />}

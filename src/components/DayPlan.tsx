@@ -13,7 +13,8 @@ const longDay = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString(
 const COUNT_KINDS = ['Mock interview', 'Prep call', 'Screening calls', 'Drilldown call', 'RSA', 'Resume / profile review'];
 const EMPTY = { kind: 'Mock interview', company: '', count: '', note: '', start: '', end: '' };
 
-export function DayPlanPage({ scopeAs, stamp }: { scopeAs: string; stamp: string }) {
+/** adminView = the admin workspace (team overview); otherwise (a PSM, or an admin in "My PSM work") it is always the person's own day. */
+export function DayPlanPage({ scopeAs, adminView, myEmail, stamp }: { scopeAs: string; adminView: boolean; myEmail: string; stamp: string }) {
   const toast = useToast();
   const [res, setRes] = useState<any>(null);
   const [form, setForm] = useState({ ...EMPTY });
@@ -23,8 +24,9 @@ export function DayPlanPage({ scopeAs, stamp }: { scopeAs: string; stamp: string
 
   const apply = useCallback((r: any) => { setRes(r); if (r?.done) setDone({ status: r.done.status || 'Done', remarks: r.done.remarks || '' }); }, []);
   const load = useCallback(() => {
-    api('GET', `dayplan${scopeAs ? `?viewAs=${encodeURIComponent(scopeAs)}` : ''}`).then(apply).catch((e) => toast(e.message, true));
-  }, [scopeAs, toast, apply]);
+    const who = adminView ? scopeAs : myEmail;
+    api('GET', `dayplan${who ? `?viewAs=${encodeURIComponent(who)}` : ''}`).then(apply).catch((e) => toast(e.message, true));
+  }, [scopeAs, adminView, myEmail, toast, apply]);
   useEffect(() => { load(); }, [load, stamp]);
 
   const entries: Entry[] = res?.entries ?? [];
@@ -56,7 +58,7 @@ export function DayPlanPage({ scopeAs, stamp }: { scopeAs: string; stamp: string
   const edit = (x: Entry) => { setEditId(x.id); setForm({ kind: x.kind, company: x.company, count: x.count ? String(x.count) : '', note: x.note, start: x.start, end: x.end }); window.scrollTo({ top: 0, behavior: 'smooth' }); };
   const remove = async (x: Entry) => { if (window.confirm(`Delete “${x.line}”?`)) await send(`dayplan/entries/${encodeURIComponent(x.id)}/delete`, undefined, 'Entry deleted.'); };
 
-  if (!res) return <Empty>Loading…</Empty>;
+  if (!res || (res.team && !adminView)) return <Empty>Loading…</Empty>;
   const sheet = res.sheet;
   const banner = (
     <>
@@ -66,7 +68,7 @@ export function DayPlanPage({ scopeAs, stamp }: { scopeAs: string; stamp: string
   );
 
   // ---- admin overview: everyone's day
-  if (res.team) {
+  if (res.team && adminView) {
     return (
       <>
         {banner}
