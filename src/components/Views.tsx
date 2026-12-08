@@ -3,7 +3,7 @@ import { createContext, useContext, useMemo, useState } from 'react';
 import { ago, fmtDate, fmtDateTime, parseIst } from '@/lib/client';
 import { DailyBars, Funnel, Ring, StackBar, type Part } from './charts';
 import { Icon } from './icons';
-import { Avatar, CountUp, Empty, Person, Pill, Transition, colorFor, initials, outcomeOf } from './ui';
+import { Avatar, CountUp, Empty, Modal, Person, Pill, Transition, colorFor, initials, outcomeOf } from './ui';
 
 /** Opens a shortlisting task (Phase 2); provided by the App shell so every feed can link to a task. */
 export const TaskOpener = createContext<(key: string) => void>(() => {});
@@ -340,24 +340,73 @@ export function Candidates({ data, openHistory, allScope, filters, setFilters }:
 // ====================================================================== Company-wise
 export function CompanyTracking({ data, allScope, go }: Common & { go: Go }) {
   const rows: any[] = data.companies;
-  if (!rows.length) return <section className="panel"><Empty icon="building">None of {allScope ? 'the' : 'your'} candidates appear in a monitored company sheet yet.</Empty></section>;
+  const dir: any[] = data.directory ?? [];
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState<any>(null);
+  const list = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return dir.filter((c) => !t || `${c.name} ${c.role} ${c.jobId} ${c.handlingPsm} ${c.id}`.toLowerCase().includes(t));
+  }, [dir, q]);
+  const mineOf = (c: any) => rows.filter((r) => String(r.company).toLowerCase() === String(c.name).toLowerCase());
   return (
-    <div className="grid three">
-      {rows.map((c) => (
-        <section key={c.company + c.role + c.jobId} className="card co-card" onClick={() => go('candidates', { company: c.company })} title="Show candidates">
-          <div className="co-head">
-            <span className="co-logo" style={{ background: colorFor(c.company) }}>{initials(c.company)}</span>
-            <div style={{ minWidth: 0 }}><b>{c.company}</b><small>{c.role || '—'}</small></div>
-            <span className="spacer" /><span className="tag">{c.candidates} candidate{c.candidates === 1 ? '' : 's'}</span>
+    <div style={{ display: 'grid', gap: 18 }}>
+      {rows.length > 0 && (
+        <div className="grid three">
+          {rows.map((c) => (
+            <section key={c.company + c.role + c.jobId} className="card co-card" onClick={() => go('candidates', { company: c.company })} title="Show candidates">
+              <div className="co-head">
+                <span className="co-logo" style={{ background: colorFor(c.company) }}>{initials(c.company)}</span>
+                <div style={{ minWidth: 0 }}><b>{c.company}</b><small>{c.role || '—'}</small></div>
+                <span className="spacer" /><span className="tag">{c.candidates} candidate{c.candidates === 1 ? '' : 's'}</span>
+              </div>
+              <StackBar parts={companyParts(c)} legend={false} tall />
+              <div className="co-stats">
+                <div><b>{c.inProgress}</b>In progress</div><div><b>{c.onHold}</b>On hold</div>
+                <div><b style={{ color: 'var(--good-ink)' }}>{c.selected}</b>Selected</div><div><b style={{ color: 'var(--bad-ink)' }}>{c.rejected}</b>Rejected</div>
+              </div>
+              <div className="co-foot"><span>{c.handlingPsm ? `Handled by ${c.handlingPsm}` : 'Handled by ISE'}</span><span>Updated {ago(c.lastUpdated)}</span></div>
+            </section>
+          ))}
+        </div>
+      )}
+      <section className="panel">
+        <div className="panel-head" style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+          <h3 style={{ margin: 0 }}>All companies <span className="muted small">({list.length}{q ? ` of ${dir.length}` : ''})</span></h3>
+          <span className="spacer" />
+          <input className="input" style={{ maxWidth: 280 }} placeholder="Search company, role, job id…" value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+        {!list.length ? <Empty icon="building">No company matches.</Empty> : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Company</th><th>Role</th><th>Job ID</th><th>Handled by</th><th>{allScope ? 'Candidates' : 'My candidates'}</th><th>Tracking</th></tr></thead>
+              <tbody>
+                {list.map((c) => (
+                  <tr key={c.id} className="click" onClick={() => setOpen(c)}>
+                    <td><b style={{ fontWeight: 600 }}>{c.name}</b></td><td>{c.role || '—'}</td><td className="small">{c.jobId || '—'}</td>
+                    <td>{c.handlingPsm || 'ISE'}</td><td>{c.candidates || '—'}</td>
+                    <td>{c.watched ? <Pill label="Live" kind="Selected" /> : <Pill label="Not tracked" kind="x" />}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-          <StackBar parts={companyParts(c)} legend={false} tall />
-          <div className="co-stats">
-            <div><b>{c.inProgress}</b>In progress</div><div><b>{c.onHold}</b>On hold</div>
-            <div><b style={{ color: 'var(--good-ink)' }}>{c.selected}</b>Selected</div><div><b style={{ color: 'var(--bad-ink)' }}>{c.rejected}</b>Rejected</div>
+        )}
+      </section>
+      {open && (
+        <Modal narrow onClose={() => setOpen(null)}>
+          <div style={{ display: 'grid', gap: 10 }}>
+            <h3 style={{ margin: 0 }}>{open.name}</h3>
+            {([['Company ID', open.id], ['Role', open.role], ['Job ID', open.jobId], ['Handled by', open.handlingPsm || 'ISE'],
+              ['Tracking', open.watched ? 'Live — its sheet is watched' : open.hasSheet ? 'Not tracked yet (sheet is paused)' : 'Not tracked — no company sheet link yet'],
+              ['Last checked', open.lastChecked ? fmtDateTime(open.lastChecked) : ''], ['Last sync', open.lastSync], ['Notes', open.notes]] as [string, string][])
+              .filter(([, v]) => v).map(([k, v]) => <div key={k} style={{ display: 'flex', gap: 12 }}><span className="muted" style={{ width: 110, flex: 'none' }}>{k}</span><span>{v}</span></div>)}
+            {open.sheetLink && <div><a className="btn" href={open.sheetLink} target="_blank" rel="noreferrer">Open company sheet</a></div>}
+            <div className="small muted">{open.candidates ? `${open.candidates} ${allScope ? '' : 'of your '}candidate${open.candidates === 1 ? '' : 's'} in this company.` : `No ${allScope ? '' : 'candidates of yours '}in this company yet.`}</div>
+            {mineOf(open).map((c) => <div key={c.jobId + c.role} className="small">{c.role || '—'}: {c.inProgress} in progress · {c.onHold} on hold · {c.selected} selected · {c.rejected} rejected</div>)}
+            {open.candidates > 0 && <div><button className="btn primary" onClick={() => { go('candidates', { company: open.name }); setOpen(null); }}>Show candidates</button></div>}
           </div>
-          <div className="co-foot"><span>{c.handlingPsm ? `Handled by ${c.handlingPsm}` : 'Handled by ISE'}</span><span>Updated {ago(c.lastUpdated)}</span></div>
-        </section>
-      ))}
+        </Modal>
+      )}
     </div>
   );
 }

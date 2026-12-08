@@ -53,6 +53,15 @@ export async function getDashboard(caller: Caller, viewAs?: string | null) {
   };
   const data = buildDashboardData(t, caller, { viewAs: scope });
   data.unreadCount = unreadAll.rows[0].n;
+  // The complete company list (everyone sees every company; links only for admins). Candidate counts are the caller's own scope.
+  const mine = new Map<string, number>();
+  for (const a of data.companies as any[]) mine.set(String(a.company).toLowerCase(), (mine.get(String(a.company).toLowerCase()) ?? 0) + a.candidates);
+  data.directory = (await q(`select id, name, role, job_id, handling_psm, enabled, created_by, last_checked_at, last_sync_status, notes, company_sheet_link from psm_tracker.companies where name <> '' order by lower(name), id`)).rows.map((c) => ({
+    id: c.id, name: c.name, role: c.role || '', jobId: c.job_id || '', handlingPsm: c.handling_psm || '', notes: c.notes || '',
+    watched: c.created_by !== 'main-sheet-import' && c.enabled === true, fromMainSheet: c.created_by === 'main-sheet-import',
+    lastChecked: c.last_checked_at || '', lastSync: c.last_sync_status || '', hasSheet: !!c.company_sheet_link,
+    sheetLink: isAdmin ? c.company_sheet_link || '' : '', candidates: mine.get(String(c.name).toLowerCase()) ?? 0,
+  }));
   // Phase 2: shortlisting-task notifications open the task (event id TASK:<task key>:<email>).
   const taskOf = new Map(notes.rows.filter((n) => n.type === 'TASK_ASSIGNED').map((n) => [n.id, String(n.event_id).replace(/^TASK:/, '').replace(/:[^:]*$/, '').replace(/@\d*$/, '')]));
   for (const n of data.notifications) if (taskOf.has(n.id)) n.taskKey = taskOf.get(n.id);
