@@ -319,7 +319,7 @@ export async function getDayPlan(caller: Caller, opts: { viewAs?: string | null 
 
 async function afterChange(caller: Caller, day: string) {
   const write = await writeDay(caller.email, day);
-  return { ...(await getDayPlan(caller)), saved: true, writeResult: write };
+  return { ...(await getDayPlan(caller, { viewAs: caller.email })), saved: true, writeResult: write };
 }
 
 export async function addEntry(caller: Caller, input: any) {
@@ -344,14 +344,14 @@ export async function updateEntry(caller: Caller, id: string, input: any) {
   await q(`update psm_tracker.day_entries set kind=$2, company=$3, item_count=$4, note=$5, start_min=$6, end_min=$7, updated_at=$8 where id=$1`,
     [id, c.kind, c.company, c.count, c.note, c.start, c.end, formatTimestamp()]);
   const w = await writeDay(e.email, e.day);
-  return { ...(await getDayPlan(caller)), saved: true, writeResult: w };
+  return { ...(await getDayPlan(caller, { viewAs: caller.email })), saved: true, writeResult: w };
 }
 
 export async function deleteEntry(caller: Caller, id: string) {
   const e = await ownEntry(caller, id);
   await q(`delete from psm_tracker.day_entries where id = $1`, [id]);
   const w = await writeDay(e.email, e.day);
-  return { ...(await getDayPlan(caller)), saved: true, writeResult: w };
+  return { ...(await getDayPlan(caller, { viewAs: caller.email })), saved: true, writeResult: w };
 }
 
 /** "Day done": Completion Status + Remarks for today's row. */
@@ -366,5 +366,5 @@ export async function finishDay(caller: Caller, input: any) {
 
 export async function retryDay(caller: Caller) {
   const w = await writeDay(caller.email, today());
-  return { ...(await getDayPlan(caller)), saved: true, writeResult: w };
+  return { ...(await getDayPlan(caller, { viewAs: caller.email })), saved: true, writeResult: w };
 }
