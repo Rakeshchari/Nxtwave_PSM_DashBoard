@@ -367,7 +367,7 @@ function SheetTabPicker({ kind, label, sheet, tab, onSheet, onTab, needs, lockSh
 export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
   const toast = useToast();
   const [s, setS] = useState<any>(null);
-  const [form, setForm] = useState({ mainSpreadsheet: '', mainSheetName: '', assignmentSheet: '', assignmentTab: '', taskSheet: '', taskTab: '', companyFromMonth: 'Dec', drillTab: '' });
+  const [form, setForm] = useState({ mainSpreadsheet: '', mainSheetName: '', assignmentSheet: '', assignmentTab: '', taskSheet: '', taskTab: '', companyFromMonth: 'Dec', drillTab: '', dayplanSheet: '', dayplanTab: '> 8' });
   const [onlyMentor, setOnlyMentor] = useState('');
   const [result, setResult] = useState<any>(null);
   const [busy, setBusy] = useState(false);
@@ -375,7 +375,7 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
     api('GET', 'admin/settings').then((r) => {
       setS(r);
       setForm({ mainSpreadsheet: r.main_spreadsheet_id, mainSheetName: r.main_sheet_name, assignmentSheet: r.assignment_sheet_id, assignmentTab: r.assignment_sheet_tab,
-        taskSheet: r.task_sheet_id, taskTab: r.task_sheet_tab, companyFromMonth: r.company_from_month || 'Dec', drillTab: r.drill_tab || 'Edge Team drill down' });
+        taskSheet: r.task_sheet_id, taskTab: r.task_sheet_tab, companyFromMonth: r.company_from_month || 'Dec', drillTab: r.drill_tab || 'Edge Team drill down', dayplanSheet: r.dayplan_sheet_id || '', dayplanTab: r.dayplan_tab || '> 8' });
     }).catch((e) => toast(e.message, true));
   }, [toast]);
 
@@ -426,6 +426,11 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
           <SheetTabPicker kind="task" label="PSM task sheet (“Edge Team PC || PSM Task Coordination”) link" sheet={form.taskSheet} tab={form.taskTab}
             needs="“Company Name” and “Task Done by (PSM)” columns in the same header row"
             onSheet={(v) => setForm((f) => ({ ...f, taskSheet: v }))} onTab={(v) => setForm((f) => ({ ...f, taskTab: v }))} />
+          <label className="field" style={{ gridColumn: 'span 2' }}>Day plan sheet link (the team’s daily work sheet)
+            <input type="text" value={form.dayplanSheet} onChange={(e) => setForm((f) => ({ ...f, dayplanSheet: e.target.value }))} placeholder="https://docs.google.com/spreadsheets/d/…" />
+            <span className="small muted">The connected Google account needs <b>Editor</b> access. Needs the columns Date, Owner and Agenda in the first rows.</span></label>
+          <label className="field">Day plan tab name
+            <input type="text" value={form.dayplanTab} onChange={(e) => setForm((f) => ({ ...f, dayplanTab: e.target.value }))} placeholder="> 8" /></label>
           <div><button className="btn">Save</button></div>
         </form>
       </div>

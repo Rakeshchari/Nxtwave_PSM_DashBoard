@@ -186,7 +186,7 @@ export async function updateCompany(caller: Caller, id: string, input: Row) {
 
 export async function getAdminSettings(caller: Caller) {
   requireAdmin(caller);
-  const keys = [S.MAIN_SPREADSHEET_ID, S.MAIN_SHEET_NAME, S.ASSIGNMENT_SHEET_ID, S.ASSIGNMENT_SHEET_TAB, S.TASK_SHEET_ID, S.TASK_SHEET_TAB, S.COMPANY_FROM_MONTH, S.DRILL_TAB, S.DRILL_LAST_READ, S.DRILL_LAST_ERROR,
+  const keys = [S.MAIN_SPREADSHEET_ID, S.MAIN_SHEET_NAME, S.ASSIGNMENT_SHEET_ID, S.ASSIGNMENT_SHEET_TAB, S.TASK_SHEET_ID, S.TASK_SHEET_TAB, S.COMPANY_FROM_MONTH, S.DRILL_TAB, S.DAYPLAN_SHEET_ID, S.DAYPLAN_TAB, S.DRILL_LAST_READ, S.DRILL_LAST_ERROR,
     S.TASK_LAST_READ, S.TASK_LAST_ERROR, S.LAST_POLL_AT, S.LAST_FULL_AT];
   const out: Record<string, string> = {};
   for (const k of keys) out[k] = await getSetting(k);
@@ -208,6 +208,8 @@ export async function saveAdminSettings(caller: Caller, input: Record<string, st
     await setSetting(S.DRILL_MODIFIED, ''); // read the newly chosen tab on the next check
     await setSetting(S.DRILL_BASELINE, ''); // a different tab: what is in it now is history
   }
+  if (input.dayplanSheet !== undefined) await setSetting(S.DAYPLAN_SHEET_ID, idOf(input.dayplanSheet));
+  if (input.dayplanTab !== undefined) await setSetting(S.DAYPLAN_TAB, cellText(input.dayplanTab));
   if (input.companyFromMonth !== undefined) {
     const m = monthIndex(input.companyFromMonth);
     if (m < 0) throw badRequest('Enter a month such as Dec or December.');

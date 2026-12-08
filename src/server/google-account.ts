@@ -15,7 +15,7 @@ import { badRequest } from './errors';
 import { S, getSetting, setSetting } from './settings';
 import { SheetAccessError, columnLetter, type CellWrite, type Tab } from './sheets';
 
-export interface TypedWrite { row: number; col: number; kind: 'text' | 'date' | 'time'; value: string | number }
+export interface TypedWrite { row: number; col: number; kind: 'text' | 'date' | 'time'; value: string | number; pattern?: string }
 
 export const WRITER_SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/spreadsheets'];
 
@@ -129,11 +129,21 @@ export class AccountSheetWriter {
         range: { sheetId, startRowIndex: c.row - 1, endRowIndex: c.row, startColumnIndex: c.col - 1, endColumnIndex: c.col },
         rows: [{ values: [c.kind === 'text'
           ? { userEnteredValue: c.value === '' ? {} : { stringValue: String(c.value) } }
-          : { userEnteredValue: { numberValue: Number(c.value) }, userEnteredFormat: { numberFormat: { type: c.kind === 'date' ? 'DATE' : 'TIME', pattern: c.kind === 'date' ? 'dd-mm-yyyy' : 'h:mm AM/PM' } } }] }],
+          : { userEnteredValue: { numberValue: Number(c.value) }, userEnteredFormat: { numberFormat: { type: c.kind === 'date' ? 'DATE' : 'TIME', pattern: c.pattern ?? (c.kind === 'date' ? 'dd-mm-yyyy' : 'h:mm AM/PM') } } }] }],
         fields: c.kind === 'text' ? 'userEnteredValue' : 'userEnteredValue,userEnteredFormat.numberFormat',
       },
     }));
     await this.call(id, 'write to', () => s.spreadsheets.batchUpdate({ spreadsheetId: id, requestBody: { requests } }));
+  }
+  /** Makes sure the tab has at least `rows` rows (adds empty rows at the bottom; nothing else changes). */
+  async ensureRows(id: string, tab: string, rows: number) {
+    const s = await this.sheets();
+    const r: any = await this.call(id, 'open', () => s.spreadsheets.get({ spreadsheetId: id, fields: 'sheets.properties(sheetId,title,gridProperties(rowCount))' }));
+    const p = (r.data.sheets ?? []).map((x: any) => x.properties).find((x: any) => x.title === tab);
+    if (!p) throw new SheetAccessError(`Tab "${tab}" not found in ${id}.`);
+    const have = Number(p.gridProperties?.rowCount ?? 0);
+    if (have >= rows) return;
+    await this.call(id, 'write to', () => s.spreadsheets.batchUpdate({ spreadsheetId: id, requestBody: { requests: [{ appendDimension: { sheetId: p.sheetId, dimension: 'ROWS', length: rows - have + 20 } }] } }));
   }
   async writeCells(id: string, tab: string, cells: CellWrite[]) {
     const s = await this.sheets();

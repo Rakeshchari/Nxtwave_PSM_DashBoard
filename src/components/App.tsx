@@ -12,11 +12,12 @@ import { Icon } from './icons';
 import { Avatar, Empty, ToastProvider, useToast } from './ui';
 import { Tasks } from './Tasks';
 import { PrepPage } from './Prep';
+import { DayPlanPage } from './DayPlan';
 import { Candidates, CompanyTracking, FeedItem, NO_FILTERS, Notifications, Overview, PrepOpener, PrepTable, TaskOpener, type Filters } from './Views';
 
 const POLL_MS = 15_000;
 const TAB_TITLES: Record<string, string> = {
-  overview: 'Overview', notifications: 'Notifications', tasks: 'Shortlisting tasks', prep: 'Interview prep', candidates: 'Candidates', pool: 'Pools', companies: 'Companies',
+  overview: 'Overview', notifications: 'Notifications', tasks: 'Shortlisting tasks', prep: 'Interview prep', dayplan: 'Day plan', candidates: 'Candidates', pool: 'Pools', companies: 'Companies',
   preparation: 'Preparation', 'admin-users': 'Users & access', 'admin-companies': 'Companies & sync', 'admin-settings': 'Settings & imports', 'admin-audit': 'Pool change log',
 };
 type Me = { email: string; name: string; role: 'ADMIN' | 'PSM' };
@@ -195,6 +196,7 @@ function Shell() {
     ['notifications', 'Notifications', 'bell', unread || undefined],
     ['tasks', 'Shortlisting tasks', 'target', data?.tasks?.open || undefined],
     ['prep', 'Interview prep', 'clock', data?.prep?.open || undefined],
+    ['dayplan', 'Day plan', 'pencil'],
     ['candidates', allScope ? 'All candidates' : 'My candidates', 'users'],
     ['pool', isAdmin ? 'Pools' : 'My pool', 'pool'],
     ['companies', 'Companies', 'building'],
@@ -212,6 +214,7 @@ function Shell() {
     candidates: 'Every company application of the candidates in scope',
     pool: isAdmin ? 'Who owns which candidate (by mobile number)' : 'Add, edit or remove candidates in your pool',
     companies: 'Progress per company and role',
+    dayplan: allScope ? 'What each PSM logged today' : 'Log what you worked on today — it goes into your row of the day-plan sheet',
     preparation: 'Cleared a round — prepare them for the next one',
     'admin-users': 'Who can sign in, and as what', 'admin-companies': 'Company sheets, mappings and sync health',
     'admin-settings': 'Main Spreadsheet, assignment sheet and imports', 'admin-audit': 'Every pool change: who, when, before → after',
@@ -222,7 +225,7 @@ function Shell() {
   // The top bar only shows what the current page can use: the global candidate search and "view as" are
   // meaningless on the pool and notification pages (they have their own search), on the admin pages, and on tasks.
   const showSearch = ['overview', 'candidates', 'companies', 'preparation'].includes(tab);
-  const showViewAs = isAdmin && ['overview', 'notifications', 'tasks', 'prep', 'candidates', 'companies', 'preparation'].includes(tab);
+  const showViewAs = isAdmin && ['overview', 'notifications', 'tasks', 'prep', 'dayplan', 'candidates', 'companies', 'preparation'].includes(tab);
   const viewingAs = psms.find((p) => p.email === viewAs);
   const lastSync = parseIst(data?.lastSyncAt);
   const stale = !lastSync || Date.now() - lastSync.getTime() > 5 * 60_000;
@@ -326,6 +329,7 @@ function Shell() {
               {tab === 'overview' && <Overview data={data} openHistory={setHistory} allScope={allScope} go={go} markRead={markRead} me={me} />}
               {tab === 'tasks' && <Tasks key={mode + scopeAs} scopeAs={scopeAs} adminView={isAdmin} stamp={data.generatedAt} onChanged={load} openKey={taskKey} setOpenKey={setTaskKey} />}
               {tab === 'prep' && <PrepPage key={mode + scopeAs} scopeAs={scopeAs} adminView={isAdmin} stamp={data.generatedAt} onChanged={load} openKey={prepKey} setOpenKey={setPrepKey} />}
+              {tab === 'dayplan' && <DayPlanPage key={mode + scopeAs} scopeAs={scopeAs} stamp={data.generatedAt} />}
               {tab === 'notifications' && <Notifications data={data} openHistory={setHistory} allScope={allScope} markRead={markRead} />}
               {tab === 'candidates' && <Candidates data={data} openHistory={setHistory} allScope={allScope} filters={filters} setFilters={setFilters} />}
               {tab === 'pool' && <Pool key={mode} me={{ ...me, role: isAdmin ? 'ADMIN' : 'PSM' }} psms={psms} openHistory={setHistory} onChanged={load} />}

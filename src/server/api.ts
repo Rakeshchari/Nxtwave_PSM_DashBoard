@@ -20,6 +20,7 @@ import { S, getSetting, setSetting } from './settings';
 import { previewMapping, runSync, syncPsmSheet } from './sync';
 import * as tasks from './tasks';
 import * as prep from './prep';
+import * as dayplan from './dayplan';
 
 export interface ApiRequest {
   method: string;
@@ -108,6 +109,15 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     return ok({ marked: await markRead(me, body.ids === 'ALL' ? 'ALL' : body.ids) });
   }
 
+  if (a === 'dayplan') {
+    if (!b && m === 'GET') return ok(await dayplan.getDayPlan(me, { viewAs: req.query.get('viewAs') }));
+    if (b === 'entries' && !c && m === 'POST') return ok(await dayplan.addEntry(me, body));
+    if (b === 'entries' && c && d === 'update' && m === 'POST') return ok(await dayplan.updateEntry(me, decodeURIComponent(c), body));
+    if (b === 'entries' && c && d === 'delete' && m === 'POST') return ok(await dayplan.deleteEntry(me, decodeURIComponent(c)));
+    if (b === 'done' && m === 'POST') return ok(await dayplan.finishDay(me, body));
+    if (b === 'retry' && m === 'POST') return ok(await dayplan.retryDay(me));
+    throw notFound();
+  }
   if (a === 'prep') {
     if (!b && m === 'GET') return ok(await prep.listPrep(me, { viewAs: req.query.get('viewAs') }));
     const key = decodeURIComponent(b ?? '');

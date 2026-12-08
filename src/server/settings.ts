@@ -32,6 +32,8 @@ export const S = {
   DRILL_LAST_ROW: 'drill_last_row',
   DRILL_BASELINE: 'drill_baseline_done',
   COMPANY_TABS_AT: 'company_tabs_at',
+  DAYPLAN_SHEET_ID: 'dayplan_sheet_id',
+  DAYPLAN_TAB: 'dayplan_tab',
 } as const;
 
 export async function getSetting(key: string, db: Q = { query: q } as Q): Promise<string> {

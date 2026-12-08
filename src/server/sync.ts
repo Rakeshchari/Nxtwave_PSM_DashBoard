@@ -247,6 +247,8 @@ export async function syncPsmSheet(src?: SheetSource): Promise<{ ran: boolean; t
         const { syncPrep } = await import('./prep');
         const t = await syncTasks(s, false);
         const p = await syncPrep(s, false);
+        const { retryPendingDay } = await import('./dayplan');
+        await retryPendingDay(s).catch(() => 0);
         out = { ran: true, tasks: t.error || 'ok', prep: p.error || 'ok' };
       } finally { await releaseLease(lease); }
     } while (st.again);
@@ -279,6 +281,8 @@ export async function runSync(opts: { mode: 'quick' | 'full'; companyId?: string
       const { syncPrep } = await import('./prep');
       result.prep = await syncPrep(src, opts.mode === 'full');
       if (result.prep.error) result.setupErrors.push('Drill-down tab: ' + result.prep.error);
+      // Phase 5: day-plan entries that could not be written yet are retried.
+      try { const { retryPendingDay } = await import('./dayplan'); await retryPendingDay(src); } catch (e: any) { result.setupErrors.push('Day plan: ' + e.message); }
     }
 
     const students = await loadStudents();

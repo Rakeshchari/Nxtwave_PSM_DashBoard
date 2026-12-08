@@ -745,3 +745,13 @@ tbody tr:nth-child(n+2) { animation-delay: .02s; } tbody tr:nth-child(n+5) { ani
 .problems .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .table-wrap td.act-col, .table-wrap th.act-col { position: sticky; right: 0; background: var(--card); box-shadow: -10px 0 14px -12px rgba(0,0,0,.35); z-index: 1; }
 .act-col > div { flex-wrap: nowrap; white-space: nowrap; }
+
+/* Day plan */
+.day-head { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+.day-head .day-total { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; }
+.day-head .day-total b { font-size: 26px; line-height: 1.1; }
+.row-inline { display: flex; gap: 8px; align-items: center; }
+.row-inline > input { flex: 1; min-width: 0; }
+.dur-box { justify-content: flex-end; }
+.dur-box b { font-size: 22px; } .dur-box b.bad { color: var(--bad-ink); font-size: 14px; }
+.day-recent { display: flex; flex-wrap: wrap; gap: 8px; }
