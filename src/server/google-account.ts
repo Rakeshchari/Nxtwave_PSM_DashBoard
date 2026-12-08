@@ -94,7 +94,7 @@ export class AccountSheetWriter {
     try { return await fn(); } catch (e: any) {
       const code = Number(e?.code ?? e?.response?.status);
       const msg = String(e?.response?.data?.error?.message ?? e?.response?.data?.error_description ?? e?.message ?? e);
-      if (/invalid_grant/i.test(msg)) throw new SheetAccessError(`The connected Google account (${this.accountEmail}) needs to be connected again (Admin → Settings).`);
+      if (/invalid_grant|expired or revoked/i.test(msg)) throw new SheetAccessError(`The connected Google account (${this.accountEmail}) needs to be connected again (Admin → Settings).`);
       if (/has not been used|is disabled|SERVICE_DISABLED/i.test(msg)) throw new SheetAccessError('Turn on the Google Sheets API in the Google Cloud project of the sign-in client, then try again.');
       if (code === 403 || code === 404) throw new SheetAccessError(`${this.accountEmail} cannot ${what} spreadsheet ${id} — it needs Editor access on it.`);
       throw new SheetAccessError(`Google ${what} failed for ${id}: ${msg}`);

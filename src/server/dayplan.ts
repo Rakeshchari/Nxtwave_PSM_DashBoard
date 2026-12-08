@@ -231,7 +231,7 @@ async function doWriteDay(email: string, day: string, src?: SheetSource): Promis
     }
     throw new Error('The sheet kept changing while writing — it will be tried again automatically.');
   } catch (e: any) {
-    const w: DayWrite = { status: /kept changing|needs to be connected|cannot|Waiting/i.test(e?.message ?? '') ? 'PENDING' : 'FAILED', error: String(e?.message ?? e), row: null };
+    const w: DayWrite = { status: /kept changing|needs to be connected|connected again|cannot|Waiting/i.test(e?.message ?? '') ? 'PENDING' : 'FAILED', error: String(e?.message ?? e), row: null };
     await save(key, day, w).catch(() => undefined);
     return w;
   }
