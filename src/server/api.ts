@@ -6,6 +6,7 @@
  *    without CORS approval) → CSRF protection on top of SameSite cookies
  *  - /api/cron/sync uses a shared secret instead of a session
  */
+import { SheetAccessError } from './sheets';
 import crypto from 'node:crypto';
 import type { Caller } from '@/core';
 import { formatTimestamp } from '@/core';
@@ -51,6 +52,7 @@ export async function handleApi(req: ApiRequest): Promise<ApiResponse> {
   } catch (e: any) {
     if (e instanceof HttpError) return { status: e.status, body: { error: e.message } };
     if (/^Access denied/.test(e?.message ?? '')) return { status: 403, body: { error: e.message } };
+    if (e instanceof SheetAccessError) return { status: 502, body: { error: e.message } };
     console.error('[api]', req.method, req.path.join('/'), e);
     return { status: 500, body: { error: 'Something went wrong on the server. Please try again.' } };
   }
