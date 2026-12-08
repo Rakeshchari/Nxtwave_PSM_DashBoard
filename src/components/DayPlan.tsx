@@ -11,6 +11,40 @@ const toMin = (t: string) => { const m = /^(\d{1,2}):(\d{2})$/.exec(t); return m
 const nowHM = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const longDay = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 const COUNT_KINDS = ['Mock interview', 'Prep call', 'Screening calls', 'Drilldown call', 'RSA', 'Resume / profile review'];
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const HM = (min: number) => { const m = ((min % 1440) + 1440) % 1440; return `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`; };
+
+/** A 12-hour time picker: hour · minute · AM/PM, with Now and ±15 min nudges. value is "HH:MM" (24 h) or ''. */
+function TimeField({ value, onChange, onNow, live, extra }: { value: string; onChange: (v: string) => void; onNow: () => void; live?: boolean; extra?: React.ReactNode }) {
+  const mins = toMin(value);
+  const h24 = mins === null ? null : Math.floor(mins / 60), mm = mins === null ? null : mins % 60;
+  const h12 = h24 === null ? '' : String(((h24 + 11) % 12) + 1), pm = h24 !== null && h24 >= 12;
+  const put = (h: number, m: number, isPm: boolean) => onChange(`${pad2((h % 12) + (isPm ? 12 : 0))}:${pad2(m)}`);
+  return (
+    <div className={'tf' + (live ? ' live' : '')}>
+      <div className="tf-box">
+        <select aria-label="Hour" value={h12} onChange={(e) => e.target.value && put(+e.target.value, mm ?? 0, pm)}>
+          <option value="">--</option>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{pad2(i + 1)}</option>)}
+        </select>
+        <b>:</b>
+        <select aria-label="Minute" value={mm === null ? '' : String(mm)} onChange={(e) => e.target.value !== '' && put(+(h12 || 12), +e.target.value, pm)}>
+          <option value="">--</option>{Array.from({ length: 60 }, (_, i) => <option key={i} value={i}>{pad2(i)}</option>)}
+        </select>
+        <div className="seg" role="group" aria-label="AM or PM">
+          <button type="button" className={!pm && mins !== null ? 'on' : ''} onClick={() => put(+(h12 || 12), mm ?? 0, false)}>AM</button>
+          <button type="button" className={pm ? 'on' : ''} onClick={() => put(+(h12 || 12), mm ?? 0, true)}>PM</button>
+        </div>
+      </div>
+      <div className="tf-chips">
+        <button type="button" className={'chip' + (live ? ' on' : '')} onClick={onNow}>{live ? '● Live now' : 'Now'}</button>
+        <button type="button" className="chip" disabled={mins === null} onClick={() => mins !== null && onChange(HM(mins - 15))}>−15m</button>
+        <button type="button" className="chip" disabled={mins === null} onClick={() => mins !== null && onChange(HM(mins + 15))}>+15m</button>
+        {extra}
+      </div>
+    </div>
+  );
+}
+
 const EMPTY = { kind: 'Mock interview', company: '', count: '', note: '', start: '', end: '' };
 
 /** adminView = the admin workspace (team overview); otherwise (a PSM, or an admin in "My PSM work") it is always the person's own day. */
@@ -20,6 +54,7 @@ export function DayPlanPage({ scopeAs, adminView, myEmail, stamp }: { scopeAs: s
   const [form, setForm] = useState({ ...EMPTY });
   const [editId, setEditId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [endLive, setEndLive] = useState(true); // the finish time follows the clock until you set it yourself
   const [done, setDone] = useState({ status: 'Done', remarks: '' });
 
   const apply = useCallback((r: any) => { setRes(r); if (r?.done) setDone({ status: r.done.status || 'Done', remarks: r.done.remarks || '' }); }, []);
@@ -29,10 +64,18 @@ export function DayPlanPage({ scopeAs, adminView, myEmail, stamp }: { scopeAs: s
   }, [scopeAs, adminView, myEmail, toast, apply]);
   useEffect(() => { load(); }, [load, stamp]);
 
+  useEffect(() => {
+    if (!endLive) return;
+    const tick = () => setForm((f) => (f.end === nowHM() ? f : { ...f, end: nowHM() }));
+    tick(); const t = setInterval(tick, 15_000);
+    return () => clearInterval(t);
+  }, [endLive]);
+
   const entries: Entry[] = res?.entries ?? [];
   const startMin = toMin(form.start), endMin = toMin(form.end);
   const minutes = startMin !== null && endMin !== null ? endMin - startMin : null;
   const lastEnd = useMemo(() => (entries.length ? entries.reduce((m, e) => (e.end > m ? e.end : m), '00:00') : ''), [entries]);
+  useEffect(() => { if (res && !editId && lastEnd) setForm((f) => (f.start ? f : { ...f, start: lastEnd })); }, [res, editId, lastEnd]); // next entry starts where the last one ended
   const set = (k: keyof typeof EMPTY) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   async function send(path: string, body?: unknown, okText = 'Saved.') {
@@ -53,9 +96,9 @@ export function DayPlanPage({ scopeAs, adminView, myEmail, stamp }: { scopeAs: s
     if (minutes === null || minutes <= 0) return toast('The end time must be after the start time.', true);
     const body = { ...form, count: form.count === '' ? null : Number(form.count) };
     const ok = editId ? await send(`dayplan/entries/${encodeURIComponent(editId)}/update`, body, 'Entry updated.') : await send('dayplan/entries', body, 'Entry added.');
-    if (ok) { setEditId(null); setForm({ ...EMPTY, kind: form.kind, start: form.end }); }
+    if (ok) { setEditId(null); setEndLive(true); setForm({ ...EMPTY, kind: form.kind, start: form.end, end: nowHM() }); }
   }
-  const edit = (x: Entry) => { setEditId(x.id); setForm({ kind: x.kind, company: x.company, count: x.count ? String(x.count) : '', note: x.note, start: x.start, end: x.end }); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const edit = (x: Entry) => { setEndLive(false); setEditId(x.id); setForm({ kind: x.kind, company: x.company, count: x.count ? String(x.count) : '', note: x.note, start: x.start, end: x.end }); window.scrollTo({ top: 0, behavior: 'smooth' }); };
   const remove = async (x: Entry) => { if (window.confirm(`Delete “${x.line}”?`)) await send(`dayplan/entries/${encodeURIComponent(x.id)}/delete`, undefined, 'Entry deleted.'); };
 
   if (!res || (res.team && !adminView)) return <Empty>Loading…</Empty>;
@@ -114,12 +157,11 @@ export function DayPlanPage({ scopeAs, adminView, myEmail, stamp }: { scopeAs: s
               <datalist id="day-companies">{res.options.companies.map((c: string) => <option key={c} value={c} />)}</datalist></label>
             <label className="field">{COUNT_KINDS.includes(form.kind) ? (form.kind === 'Screening calls' ? 'How many calls' : 'How many candidates') : 'Number (optional)'}
               <input type="number" min={0} max={999} value={form.count} onChange={set('count')} placeholder="optional" /></label>
-            <label className="field">Started
-              <span className="row-inline"><input type="time" value={form.start} onChange={set('start')} required />
-                <button type="button" className="chip" onClick={() => setForm((f) => ({ ...f, start: lastEnd || nowHM() }))}>{lastEnd ? 'After last' : 'Now'}</button></span></label>
-            <label className="field">Finished
-              <span className="row-inline"><input type="time" value={form.end} onChange={set('end')} required />
-                <button type="button" className="chip" onClick={() => setForm((f) => ({ ...f, end: nowHM() }))}>Now</button></span></label>
+            <div className="field">Started
+              <TimeField value={form.start} onChange={(v) => setForm((f) => ({ ...f, start: v }))} onNow={() => setForm((f) => ({ ...f, start: nowHM() }))}
+                extra={lastEnd ? <button type="button" className="chip" onClick={() => setForm((f) => ({ ...f, start: lastEnd }))}>After last ({lastEnd})</button> : null} /></div>
+            <div className="field">Finished
+              <TimeField value={form.end} live={endLive} onChange={(v) => { setEndLive(false); setForm((f) => ({ ...f, end: v })); }} onNow={() => { setEndLive(true); setForm((f) => ({ ...f, end: nowHM() })); }} /></div>
             <div className="field dur-box"><span>Time taken</span>
               <b className={'tnum' + (minutes !== null && minutes <= 0 ? ' bad' : '')}>{minutes === null ? '—' : minutes > 0 ? dur(minutes) : 'check the times'}</b>
               <span className="small muted">this is what goes into the sheet</span></div>
@@ -128,7 +170,7 @@ export function DayPlanPage({ scopeAs, adminView, myEmail, stamp }: { scopeAs: s
           </div>
           <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
             <button className="btn" disabled={busy}>{busy ? 'Saving…' : editId ? 'Save changes' : 'Add to my day'}</button>
-            {editId && <button type="button" className="btn ghost" onClick={() => { setEditId(null); setForm({ ...EMPTY }); }}>Cancel</button>}
+            {editId && <button type="button" className="btn ghost" onClick={() => { setEditId(null); setEndLive(true); setForm({ ...EMPTY, end: nowHM() }); }}>Cancel</button>}
             <span className="small muted">Your row for today is created in the sheet if it isn’t there; later entries go into the same row.</span>
           </div>
         </form>

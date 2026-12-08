@@ -21,6 +21,28 @@ const DAY = 86_400_000;
 const isOpen = (p: PrepRow) => !p.prepGiven && (p.interviewMs === null ? !p.baseline : p.interviewMs >= Date.now() - 2 * DAY);
 /** The sheet's "Interview Date" cell holds a status instead of a date for interviews not fixed yet. */
 const dateKind = (t: string): '' | 'yet' | 'tbf' => (/yet\s+to\s+(be\s+)?(final|schedul)/i.test(t) ? 'yet' : /to\s+be\s+(final|schedul)/i.test(t) ? 'tbf' : '');
+// The same lists as the drop-downs of the sheet's drill-down tab.
+const DRILL_BY = ['Parinitha', 'Tirupathi', 'Sujatha', 'chandana', 'Pramod', 'Arun', 'Lakshmi', 'Hemanth', 'Ahmed', 'Rakesh'];
+const RSA_BY = ['Ahmed', 'Rakesh', 'Hemanth'];
+const CALL_REMARKS = ['Call Done', "Didn't respond", 'Her voice is not audible', 'Need to call back at 1 PM', 'Not Answering', 'Not reachable', "User didn't remember the interview process", 'Call back', 'Busy', 'Switched off'];
+const pad = (n: number) => String(n).padStart(2, '0');
+/** The sheet text ("8-12-2026 12:32PM", "08-12-2026 14:30") → the value of a date-time picker ("2026-12-08T12:32"); '' when it is not a date-time. */
+function dtInput(text: string): string {
+  const m = String(text || '').trim().match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})[ ,T]+(\d{1,2}):(\d{2})\s*([AaPp][Mm])?$/);
+  if (!m) return '';
+  let h = +m[4]; const ap = (m[6] || '').toUpperCase();
+  if (ap === 'PM' && h < 12) h += 12; if (ap === 'AM' && h === 12) h = 0;
+  if (+m[2] < 1 || +m[2] > 12 || h > 23 || +m[5] > 59) return '';
+  return `${m[3]}-${pad(+m[2])}-${pad(+m[1])}T${pad(h)}:${m[5]}`;
+}
+/** A date-time picker value → the sheet's own style: "8-12-2026 12:32PM". */
+function dtSheet(v: string): string {
+  const m = v.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  if (!m) return '';
+  const h = +m[4];
+  return `${+m[3]}-${+m[2]}-${m[1]} ${((h + 11) % 12) + 1}:${m[5]}${h >= 12 ? 'PM' : 'AM'}`;
+}
+const nowInput = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const isUrl = (s?: string) => /^https?:\/\//i.test(s || '');
 const tone = (g: string) => (g === 'Yes' ? 'Selected' : /dnp|missed|cancled|busy|not /i.test(g) ? 'OnHold' : g ? 'InProgress' : 'x');
 
@@ -118,9 +140,9 @@ const nowIso = () => {
 };
 
 type Form = Record<string, string>;
-const MORE: { id: 'drilldown' | 'rsa'; label: string; icon: string; fields: [string, string, ('area' | 'url')?][] }[] = [
-  { id: 'drilldown', label: 'Drilldown call', icon: 'pencil', fields: [['ddLink', 'Drilldown link', 'url'], ['ddDoneAt', 'Completion date & time'], ['ddBy', 'Drilldown by'], ['ddCallRemarks', 'Call remarks'], ['ddRemarks', 'Remarks', 'area']] },
-  { id: 'rsa', label: 'RSA call', icon: 'clock', fields: [['rsaBy', 'RSA call by'], ['rsaCallRemarks', 'Call remarks on RSA'], ['rsaRemarks', 'RSA remarks', 'area'], ['links', 'Links', 'url']] },
+const MORE: { id: 'drilldown' | 'rsa'; label: string; icon: string; fields: [string, string, ('area' | 'url' | 'dt' | 'select')?, string[]?][] }[] = [
+  { id: 'drilldown', label: 'Drilldown call', icon: 'pencil', fields: [['ddLink', 'Drilldown link', 'url'], ['ddDoneAt', 'Completion date & time', 'dt'], ['ddBy', 'Drilldown by', 'select', DRILL_BY], ['ddCallRemarks', 'Call remarks', 'select', CALL_REMARKS], ['ddRemarks', 'Remarks', 'area']] },
+  { id: 'rsa', label: 'RSA call', icon: 'clock', fields: [['rsaBy', 'RSA call by', 'select', RSA_BY], ['rsaCallRemarks', 'Call remarks on RSA', 'select', CALL_REMARKS], ['rsaRemarks', 'RSA remarks', 'area'], ['links', 'Links', 'url']] },
 ];
 
 function PrepModal({ rowKey, onClose, onSaved }: { rowKey: string; onClose: () => void; onSaved: () => void }) {
@@ -175,10 +197,30 @@ function PrepModal({ rowKey, onClose, onSaved }: { rowKey: string; onClose: () =
   const w = p.write;
   const group = (g: (typeof MORE)[number]) => (
     <div className="prep-more" key={g.id}>
-      {g.fields.map(([k, label, kind]) => (
-        <label key={k} className="field" style={kind === 'area' ? { gridColumn: '1 / -1' } : undefined}>{label}
-          {kind === 'area' ? <textarea rows={2} value={form[k] ?? ''} onChange={set(k)} />
-            : <input type="text" value={form[k] ?? ''} onChange={set(k)} placeholder={kind === 'url' ? 'https://…' : ''} />}</label>))}
+      {g.fields.map(([k, label, kind, list]) => {
+        const val = form[k] ?? '';
+        return (
+          <label key={k} className="field" style={kind === 'area' ? { gridColumn: '1 / -1' } : undefined}>{label}
+            {kind === 'area' ? <textarea rows={2} value={val} onChange={set(k)} />
+              : kind === 'select' ? (
+                <select value={val} onChange={set(k)}>
+                  <option value="">—</option>
+                  {val && !list!.includes(val) && <option value={val}>{val}</option>}
+                  {list!.map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>)
+              : kind === 'dt' ? (
+                <span className="row-inline">
+                  <input type="datetime-local" value={dtInput(val)} onChange={(e) => setForm((f) => ({ ...f, [k]: dtSheet(e.target.value) }))} />
+                  <button type="button" className="chip" onClick={() => setForm((f) => ({ ...f, [k]: dtSheet(nowInput()) }))}>Now</button>
+                  {val && !dtInput(val) && <span className="small muted" title="Written in the sheet as typed; pick a date and time to replace it">sheet: {val}</span>}
+                </span>)
+              : kind === 'url' ? (
+                <span className="row-inline">
+                  <input type="text" value={val} onChange={set(k)} placeholder="https://…" />
+                  {isUrl(val.trim()) && <a className="btn ghost" href={val.trim()} target="_blank" rel="noreferrer"><Icon name="arrow" size={14} /> Open</a>}
+                </span>)
+              : <input type="text" value={val} onChange={set(k)} />}</label>);
+      })}
     </div>
   );
   return (
