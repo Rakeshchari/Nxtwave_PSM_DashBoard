@@ -9,6 +9,7 @@
  * all or nothing. Event IDs are deterministic and unique in the database, so nothing is ever duplicated.
  * Only candidates in the assigned pool are tracked; everyone else in a sheet is ignored.
  */
+import { badRequest } from './errors';
 import {
   CONFIG, buildAliasIndex, buildStudentIndex, cellText, companyConfigHash, detectCompanyFormat, formatId, formatTimestamp,
   parseIdNumber, parseSheetLink, planMainSheetImport, poolHash, processCompany, timestampText,
@@ -409,7 +410,8 @@ export async function syncCompany(src: SheetSource, cfg: Row, studentIndex: Stud
 export async function previewMapping(companyId: string, src: SheetSource = sheetSource()) {
   const cfg = (await loadCompanies()).find((c) => c.Company_ID === companyId);
   if (!cfg) throw new Error('Company not found');
-  const values = await readCompany(src, cfg);
+  let values: Awaited<ReturnType<typeof readCompany>>;
+  try { values = await readCompany(src, cfg); } catch (e: any) { throw badRequest(String(e?.message ?? e)); } // a setup problem (tab name, access) — show it, not a server error
   const aliasIdx = await loadAliasIndex();
   const { resolveMapping, normalizeRecords } = await import('@/core');
   const m = resolveMapping(values, cfg, aliasIdx);
