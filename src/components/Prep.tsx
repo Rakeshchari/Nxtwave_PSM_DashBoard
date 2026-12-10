@@ -125,7 +125,14 @@ export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpe
               <td>{r.prepGiven ? <Pill label={r.prepGiven} kind={tone(r.prepGiven)} /> : <Pill label="To prep" kind="OnHold" />}
                 {r.write.status === 'PENDING' && <div className="small warn-text">waiting to write</div>}
                 {r.write.status === 'FAILED' && <div className="small" style={{ color: 'var(--bad-ink)' }}>not written</div>}</td>
-              <td style={{ textAlign: 'right' }}><button className="btn ghost sm" onClick={(e) => { e.stopPropagation(); setOpenKey(r.key); }}>Open</button></td>
+              <td style={{ textAlign: 'right' }}>
+                <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  {([['Drilldown', r.values.ddLink], ['RSA', r.values.links]] as const).map(([label, href]) => {
+                    const url = /https?:\/\/[^\s,]+/i.exec(href ?? '')?.[0];
+                    return url ? <a key={label} className="btn ghost sm" href={url} target="_blank" rel="noreferrer" title={`Open the ${label} link`} onClick={(e) => e.stopPropagation()}>{label} ↗</a> : null;
+                  })}
+                  <button className="btn ghost sm" onClick={(e) => { e.stopPropagation(); setOpenKey(r.key); }}>Open</button>
+                </div></td>
             </tr>))}</tbody>
         </table></div>
       )}

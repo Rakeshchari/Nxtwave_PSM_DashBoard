@@ -83,6 +83,8 @@ export function CandidateInfo({ source, knownTags = [], onTags, compact, onMissi
         <div className="small muted">Press Enter to add. Saved immediately; only you (and admins) can change them.</div>
       </section>
 
+      <Resume id={c.id} initial={c.resume ?? { url: d.resume ?? '' }} />
+
       {!hasAny ? (
         <section className="cd-section"><Empty icon="inbox">No assessment details for this candidate yet. An admin loads them with <b>Import now</b> in Settings &amp; imports (the assigned-candidates sheet must have this mobile number).</Empty></section>
       ) : (
@@ -94,7 +96,6 @@ export function CandidateInfo({ source, knownTags = [], onTags, compact, onMissi
               <div><span>DSA offline</span><b>{val(d.dsaOffline)}</b></div>
               <div><span>Active pool</span><b>{val(d.activePool)}</b></div>
               <div><span>Tech stack</span><b>{val(d.techStack)}</b></div>
-              <div><span>Resume</span>{isUrl(d.resume) ? <Link href={d.resume} label="Open resume" /> : <b>{val(d.resume)}</b>}</div>
             </div>
           </section>
 
@@ -147,6 +148,40 @@ export function CandidateInfo({ source, knownTags = [], onTags, compact, onMissi
         </>
       )}
     </>
+  );
+}
+
+/** Open the resume, or replace it with a new link (portal only — the sheet is not changed). */
+function Resume({ id, initial }: { id: number; initial: { url: string; previousUrl?: string; by?: string; at?: string } }) {
+  const toast = useToast();
+  const [r, setR] = useState(initial);
+  const [editing, setEditing] = useState(false);
+  const [url, setUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try { const res = await api('PATCH', `pool/${id}`, { action: 'resume', url: url.trim() }); setR(res.resume); setEditing(false); setUrl(''); toast('Resume updated.'); }
+    catch (err: any) { toast(err.message, true); }
+    setBusy(false);
+  }
+  return (
+    <section className="cd-section">
+      <h4>Resume</h4>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        {isUrl(r.url) ? <Link href={r.url} label="Open resume" /> : <span className="muted small">{r.url || 'No resume yet.'}</span>}
+        {!editing && <button type="button" className="btn ghost sm" onClick={() => setEditing(true)}>{r.url ? 'Replace resume' : 'Add resume'}</button>}
+        {isUrl(r.previousUrl) && <Link href={r.previousUrl} label="Previous resume" />}
+      </div>
+      {editing && (
+        <form onSubmit={save} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+          <input type="url" required autoFocus style={{ flex: '1 1 260px' }} placeholder="Paste the new resume link (Google Drive…)" value={url} onChange={(e) => setUrl(e.target.value)} />
+          <button className="btn sm" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+          <button type="button" className="btn ghost sm" onClick={() => setEditing(false)}>Cancel</button>
+        </form>
+      )}
+      {r.at && <div className="small muted" style={{ marginTop: 6 }}>Replaced {fmtDateTime(r.at)} by {r.by}. Make sure the link is shared so others can open it.</div>}
+    </section>
   );
 }
 

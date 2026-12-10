@@ -45,6 +45,16 @@ export function HistoryModal({ mobile, onClose }: { mobile: string; onClose: () 
             </div>
           </div>
           <div className="cd-wrap"><CandidateInfo source={`pool/mobile/${encodeURIComponent(mobile)}`} compact /></div>
+          {h.applied?.map((m: any) => (
+            <section key={m.month} className="cd-section">
+              <h4>{m.month} applications — {m.companies.length} of {m.total} companies</h4>
+              <div className="tags">
+                {m.companies.map((a: any, i: number) => (
+                  <span key={i} className="tag" title={[a.role, a.appliedAt && `applied ${a.appliedAt}`].filter(Boolean).join(' · ')}>{a.company}{a.notShortlisted ? ' · not shortlisted' : ''}</span>
+                ))}
+              </div>
+            </section>
+          ))}
           <h2 style={{ fontSize: 14, margin: '22px 0 8px' }}>Company progress</h2>
           {!h.applications.length && <div className="empty"><Icon name="building" size={28} />No company activity yet. It appears here as soon as this candidate shows up in a monitored company sheet.</div>}
           {h.applications.map((a: any) => {

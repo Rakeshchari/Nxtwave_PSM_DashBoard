@@ -276,6 +276,11 @@ export async function runSync(opts: { mode: 'quick' | 'full'; companyId?: string
       }
       // The "All companies" tab: mirror of the Main sheet's job list (read-only; reads only when the sheet changed).
       try { await (await import('./crp')).syncCrp(src, { force: opts.mode === 'full' }); } catch (e: any) { result.setupErrors.push('All companies: ' + e.message); }
+      // Applications: who from the assigned pool applied (internal sheets, read-only, a few per pass).
+      try {
+        const { syncApplications } = await import('./applications');
+        await syncApplications(src, { limit: opts.mode === 'full' ? 8 : 4 });
+      } catch (e: any) { result.setupErrors.push('Applications: ' + e.message); }
       // Phase 2: the PSM task sheet (new companies → notify the picked PSM; pending write-backs retried).
       const { syncTasks } = await import('./tasks');
       result.tasks = await syncTasks(src, opts.mode === 'full');
@@ -314,7 +319,10 @@ export async function runSync(opts: { mode: 'quick' | 'full'; companyId?: string
       const r = await syncCompany(src, cfg, studentIndex, aliasIndex, runId, { quiet: opts.mode === 'quick', modifiedAt: modified[i] });
       result.companies.push(r);
       if (/^Write:/.test(r.errors)) failedWrite = true;
+      else if (r.status !== ST.FAILED) await (await import('./applications')).recordListSize(r.companyId, r.records + r.ignored, formatTimestamp());
     }
+    // Applicants missing from a published shortlist are reported as not shortlisted.
+    try { await (await import('./applications')).markNotShortlisted(); } catch (e: any) { result.setupErrors.push('Not shortlisted: ' + e.message); }
     if (!opts.companyId && !failedWrite) await setSetting(S.POOL_HASH, currentPool);
     await setSetting(S.LAST_POLL_AT, formatTimestamp());
     if (opts.mode === 'full' && !opts.companyId) await setSetting(S.LAST_FULL_AT, formatTimestamp());

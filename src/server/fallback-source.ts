@@ -32,7 +32,7 @@ export class AccountFallbackSource implements SheetSource {
       return r;
     } catch (e: any) {
       this.viaAccount.delete(id);
-      if (e instanceof SheetAccessError && /needs to be connected again|Sheets API/.test(e.message)) throw e;
+      if (e instanceof SheetAccessError && /needs to be connected again|Sheets API|quota|rate limit/i.test(e.message)) throw e;
       throw new SheetAccessError(`Cannot open spreadsheet ${id}: it is not shared as "Anyone with the link", and the connected account (${this.acc.accountEmail}) cannot open it either.`);
     }
   }

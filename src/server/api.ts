@@ -23,6 +23,7 @@ import * as tasks from './tasks';
 import * as prep from './prep';
 import * as dayplan from './dayplan';
 import * as crp from './crp';
+import { applicationsPage } from './applications';
 
 export interface ApiRequest {
   method: string;
@@ -112,6 +113,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     return ok({ marked: await markRead(me, body.ids === 'ALL' ? 'ALL' : body.ids) });
   }
 
+  if (a === 'applications' && !b && m === 'GET') return ok(await applicationsPage(me, { viewAs: req.query.get('viewAs'), month: req.query.get('month') }));
   if (a === 'crp' && m === 'GET') {
     if (!b) return ok(await crp.crpList());
     return ok(await crp.crpDetail(decodeURIComponent(b)));
@@ -155,6 +157,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     if (c === 'audit' && m === 'GET') return ok({ audit: await pool.candidateAudit(me, id) });
     if (!c && m === 'GET') return ok({ candidate: await pool.candidateDetails(me, id) });
     if (!c && m === 'PATCH') {
+      if (body.action === 'resume') return ok(await pool.setResume(me, id, body.url));
       if (body.action === 'tags') return ok(await pool.setTags(me, id, body.tags));
       if (body.action === 'remove') return ok({ candidate: await pool.removeCandidate(me, id) });
       if (body.action === 'transfer') return ok({ candidate: await pool.transferCandidate(me, id, String(body.psmEmail ?? '')) });

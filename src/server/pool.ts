@@ -151,7 +151,31 @@ export async function candidateDetails(caller: Caller, id: number) {
     id: Number(row.id), code: row.code, name: row.name, mobile: row.mobile, email: row.email ?? '', externalId: row.external_id ?? '',
     psmName: psm, active: row.active, notes: row.notes ?? '', tags: parseTags(row.tags),
     details: parseDetails(row.details), detailsAt: row.details_at ?? '',
+    resume: await resumeOf(String(row.mobile), cellText((parseDetails(row.details) as any)?.resume)),
   };
+}
+
+/** The resume in use: the newest one replaced in the portal, else the sheet's. */
+async function resumeOf(mobile: string, fromSheet: string) {
+  const rows = (await q(`select url, previous_url, changed_by, changed_at from psm_tracker.resume_updates where mobile = $1 order by changed_at desc, id desc`, [mobile])).rows;
+  const last = rows[0];
+  return last
+    ? { url: String(last.url), previousUrl: String(last.previous_url), by: String(last.changed_by), at: String(last.changed_at) }
+    : { url: fromSheet, previousUrl: '', by: '', at: '' };
+}
+
+/** The owner PSM (or an admin) replaces the resume link. Kept in the portal only; the old link is not lost. */
+export async function setResume(caller: Caller, id: number, input: unknown) {
+  const row = await getCandidate(id);
+  assertCanEdit(caller, row);
+  const url = cellText(input);
+  if (!/^https?:\/\/\S+\.\S+$/i.test(url) || url.length > 1000) throw badRequest('Paste the full link of the new resume (it starts with https://).');
+  const current = await resumeOf(String(row.mobile), cellText((parseDetails(row.details) as any)?.resume));
+  if (url === current.url) return { resume: current };
+  const n = Number((await q(`select count(*)::int as n from psm_tracker.resume_updates`)).rows[0].n) + 1;
+  await q(`insert into psm_tracker.resume_updates (id, mobile, url, previous_url, changed_by, changed_at) values ($1,$2,$3,$4,$5,$6)`,
+    [`RES-${String(n).padStart(6, '0')}`, row.mobile, url, current.url, caller.email, formatTimestamp()]);
+  return { resume: await resumeOf(String(row.mobile), '') };
 }
 
 /** The owner PSM (or an admin) sets the candidate's tags — any text. */

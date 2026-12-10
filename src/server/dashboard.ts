@@ -107,7 +107,9 @@ export async function getHistory(caller: Caller, mobileInput: string) {
     students: stu.rows.map(studentFromDb), snapshot: snaps.rows.map((s) => fromDb(SNAPSHOT, s)),
     activity: acts.rows.map((a) => fromDb(ACTIVITY, a)), rules: await rules(),
   };
-  return buildCandidateHistory(t, caller, mobile); // throws "Access denied" if not the caller's candidate
+  const history = buildCandidateHistory(t, caller, mobile); // throws "Access denied" if not the caller's candidate
+  const { candidateApplications } = await import('./applications');
+  return { ...history, applied: await candidateApplications(mobile) };
 }
 
 /** ids: notification IDs, or 'ALL' (the caller's own). A PSM can never mark another PSM's notification. */

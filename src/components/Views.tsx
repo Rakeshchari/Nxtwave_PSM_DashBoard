@@ -204,6 +204,26 @@ export function FeedItem({ n, openHistory, allScope, markRead }: { n: any; openH
       </div>
     );
   }
+  if (n.type === 'APPLIED' || n.type === 'APPLIED_SUMMARY' || n.type === 'NOT_SHORTLISTED') {
+    const no = n.type === 'NOT_SHORTLISTED';
+    return (
+      <div className={'feed-item ' + (no ? 'tone-bad' : 'tone-info') + (n.read ? '' : ' unread')}>
+        <div className="ico"><Icon name={no ? 'x' : 'inbox'} size={17} /></div>
+        <div className="what">
+          <div className="line1">
+            {n.mobile ? <button className="link" style={{ color: 'var(--text)' }} onClick={() => openHistory(n.mobile)}>{n.candidate || n.mobile}</button> : <b>Applications</b>}
+            {n.company ? <span className="muted" style={{ fontWeight: 500 }}> · {n.company}</span> : null}
+          </div>
+          <div className="line2">{n.type === 'APPLIED' ? 'Applied to this company' : no ? <b style={{ fontWeight: 600, color: 'var(--text)' }}>Not shortlisted (rejected)</b> : n.message}</div>
+          <div className="meta">{[n.role, allScope ? `PSM: ${n.psm}` : '', fmtDateTime(n.createdAt)].filter(Boolean).join(' · ')}</div>
+        </div>
+        <div className="when">
+          <span title={fmtDateTime(n.createdAt)}>{ago(n.createdAt)}</span>
+          {!n.read && <button className="btn ghost sm" onClick={() => markRead([n.id])}>Mark read</button>}
+        </div>
+      </div>
+    );
+  }
   const out = n.type === 'NEW_APPLICATION' ? '' : outcomeOf(n.next);
   const [icon, tone] = n.type === 'NEW_APPLICATION' ? ['spark', 'tone-info'] : out === 'Selected' ? ['check', 'tone-good'] : out === 'Rejected' ? ['x', 'tone-bad'] : out === 'OnHold' ? ['clock', 'tone-warn'] : ['refresh', 'tone-neutral'];
   return (
