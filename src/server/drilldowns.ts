@@ -1,0 +1,195 @@
+/**
+ * Prep documents. Every company has a Google Doc of drill-downs with one tab per candidate and round
+ * (linked in the "Drilldown link" column). The PSM ticks past tabs of the same company and the portal writes
+ * a prep document from them with the admin's prompt. The Docs are only ever read; no sheet is written.
+ */
+import crypto from 'node:crypto';
+import { cellText, formatTimestamp, type Caller } from '@/core';
+import { aiReady, generateText } from './ai';
+import { q } from './db';
+import { badRequest, forbidden, notFound } from './errors';
+import { accountWriter } from './google-account';
+import { guideDocx } from './prep-docx';
+import { loadRow } from './prep';
+import { S, getSetting, setSetting } from './settings';
+
+export interface DocTab { id: string; title: string; text: string }
+export interface DrillDoc { title: string; tabs: DocTab[] }
+export type DocReader = (docId: string) => Promise<DrillDoc>;
+
+const defaultReader: DocReader = async (docId) => {
+  const acc = await accountWriter();
+  if (!acc) throw badRequest('Connect a Google account first (Admin → Settings & imports).');
+  return acc.document(docId);
+};
+let reader = defaultReader;
+const recent = new Map<string, { at: number; doc: Promise<DrillDoc> }>();
+/** Tests only. */
+export function setDocReader(r: DocReader | null) { reader = r ?? defaultReader; recent.clear(); }
+
+/** A Doc read in the last two minutes is not read again (opening the list, then generating). */
+function readDoc(id: string): Promise<DrillDoc> {
+  const hit = recent.get(id);
+  if (hit && Date.now() - hit.at < 120_000) return hit.doc;
+  const doc = reader(id);
+  recent.set(id, { at: Date.now(), doc });
+  doc.catch(() => recent.delete(id));
+  return doc;
+}
+
+export type DocPublisher = (title: string, docx: Buffer) => Promise<{ url: string; shared: string }>;
+const defaultPublisher: DocPublisher = async (title, docx) => {
+  const acc = await accountWriter();
+  if (!acc) throw badRequest('Connect a Google account first (Admin → Settings & imports).');
+  return acc.createSharedDoc(title, docx);
+};
+let publisher = defaultPublisher;
+/** Tests only. */
+export function setDocPublisher(p: DocPublisher | null) { publisher = p ?? defaultPublisher; }
+
+export const DEFAULT_PROMPT = `You are preparing a candidate for an upcoming interview.
+You are given drill-downs (notes of what was asked) from earlier interviews at the same company.
+
+Write a preparation document in Markdown with these sections:
+1. Interview overview: the rounds and what each one checks.
+2. Most asked questions, grouped by topic. Mark the ones that came up more than once.
+3. Coding / practical questions, with a short approach for each.
+4. Project and HR questions.
+5. Preparation plan: what to revise first.
+
+Use only what is in the drill-downs. Do not invent questions the company asked. Do not name the earlier candidates.`;
+
+export async function getPrompt() {
+  const saved = await getSetting(S.PREP_PROMPT);
+  return { prompt: saved || DEFAULT_PROMPT, custom: !!saved, updatedAt: await getSetting(S.PREP_PROMPT_AT), aiReady: aiReady() };
+}
+
+export async function savePrompt(caller: Caller, prompt: unknown) {
+  const text = String(prompt ?? '').trim();
+  if (text.length > 100_000) throw badRequest('The prompt is too long (1,00,000 characters at most, reference documents included).');
+  await setSetting(S.PREP_PROMPT, text); // blank = back to the default
+  await setSetting(S.PREP_PROMPT_AT, text ? `${formatTimestamp()} by ${caller.email}` : '');
+  return getPrompt();
+}
+
+/** "PharmEasy - Backend role", "Stan- frontend batch-2", "Neurealm(New JD)" → "pharmeasy", "stan", "neurealm". */
+export const companyKey = (name: unknown) => cellText(name).toLowerCase().split(/\||\(|\s[-–]|[-–]\s/)[0].replace(/[^a-z0-9]/g, '');
+
+const docIdOf = (link: unknown) => String(link ?? '').match(/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([\w-]{20,})/)?.[1] ?? '';
+
+/** The drill-down Docs of one company. A Doc that another company's rows link more often is a pasting mistake and is left out. */
+async function companyDocIds(company: string): Promise<string[]> {
+  const key = companyKey(company);
+  if (!key) return [];
+  const rows = (await q(`select company_name, fields_json from psm_tracker.prep_rows where present = true order by sheet_row desc`)).rows;
+  const uses = new Map<string, Map<string, number>>();
+  for (const r of rows) {
+    let link = '';
+    try { link = JSON.parse(r.fields_json || '{}').ddLink ?? ''; } catch { /* ignore */ }
+    const id = docIdOf(link);
+    if (!id) continue;
+    const by = uses.get(id) ?? new Map<string, number>();
+    const k = companyKey(r.company_name);
+    by.set(k, (by.get(k) ?? 0) + 1);
+    uses.set(id, by);
+  }
+  return [...uses].filter(([, by]) => by.has(key) && by.get(key)! >= Math.max(...by.values())).map(([id]) => id).slice(0, 6);
+}
+
+async function readCompanyDocs(company: string) {
+  const ids = await companyDocIds(company);
+  const results = await Promise.allSettled(ids.map((id) => readDoc(id)));
+  const docs: (DrillDoc & { docId: string })[] = [];
+  const problems: string[] = [];
+  results.forEach((r, i) => {
+    if (r.status === 'fulfilled') docs.push({ docId: ids[i], ...r.value });
+    else problems.push(String(r.reason?.message ?? r.reason));
+  });
+  return { docs, problems: Array.from(new Set(problems)), linked: ids.length };
+}
+
+const summary = (d: any) => {
+  let sources: string[] = [];
+  try { sources = JSON.parse(d.sources || '[]'); } catch { /* ignore */ }
+  return { id: String(d.id), company: String(d.company_name), candidate: String(d.candidate_name), round: String(d.round), sources, model: String(d.model), createdBy: String(d.created_by), createdAt: String(d.created_at), docUrl: String(d.doc_url ?? ''), shared: String(d.shared ?? '') };
+};
+
+/** What the PSM can pick from, plus the documents already generated for this company. */
+export async function drillOptions(caller: Caller, rowKey: string) {
+  const row = await loadRow(caller, rowKey);
+  const { docs, problems, linked } = await readCompanyDocs(row.company_name);
+  const saved = await q(`select * from psm_tracker.prep_docs where company_key = $1 order by created_at desc limit 20`, [companyKey(row.company_name)]);
+  return {
+    company: cellText(row.company_name), linked, problems, aiReady: aiReady(),
+    docs: docs.map((d) => ({
+      docId: d.docId, title: d.title, link: `https://docs.google.com/document/d/${d.docId}/edit`,
+      tabs: d.tabs.map((t) => ({ key: `${d.docId}/${t.id}`, title: t.title, empty: t.text.trim().length < 40 })),
+    })),
+    saved: saved.rows.map(summary),
+  };
+}
+
+/** Phone numbers and email addresses are not needed to prepare anyone, so they are not sent to the AI. */
+export const redact = (text: string) => text
+  .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[email]')
+  .replace(/(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\d)/g, '[phone]');
+
+const MAX_TABS = 15;
+const MAX_CHARS = 300_000;
+
+export async function generatePrepDoc(caller: Caller, rowKey: string, body: any, f?: typeof fetch) {
+  const row = await loadRow(caller, rowKey);
+  const wanted: string[] = Array.isArray(body?.tabs) ? Array.from(new Set<string>(body.tabs.map(String))) : [];
+  if (!wanted.length) throw badRequest('Tick at least one past drill-down.');
+  if (wanted.length > MAX_TABS) throw badRequest(`Tick at most ${MAX_TABS} drill-downs.`);
+  const { docs, problems } = await readCompanyDocs(row.company_name);
+  // only tabs of this company's own Docs can be picked
+  const all = new Map<string, DocTab>();
+  docs.forEach((d) => d.tabs.forEach((t) => all.set(`${d.docId}/${t.id}`, t)));
+  const picked = wanted.map((k) => all.get(k)).filter(Boolean) as DocTab[];
+  if (picked.length !== wanted.length) throw badRequest(problems[0] ?? 'A selected drill-down is no longer there. Close and open the list again.');
+  if (picked.every((t) => t.text.trim().length < 40)) throw badRequest('The selected drill-downs are empty.');
+
+  let fields: Record<string, string> = {};
+  try { fields = JSON.parse(row.fields_json || '{}'); } catch { /* ignore */ }
+  const role = cellText(fields.jobId) ? (await q(`select role from psm_tracker.crp_companies where lower(job_id) = lower($1) and role <> '' limit 1`, [cellText(fields.jobId)])).rows[0]?.role : '';
+  const facts = [
+    ['Company', row.company_name], ['Role', role], ['Upcoming round', fields.round], ['Number of past drill-downs given', String(picked.length)], ['Round plan', fields.za],
+    ['Interview date', fields.interviewDate], ['Candidate being prepared', row.candidate_name],
+  ].filter(([, v]) => cellText(v)).map(([k, v]) => `${k}: ${cellText(v)}`);
+  const input = redact(`${facts.join('\n')}\n\n${picked.map((t, i) => `===== Past drill-down ${i + 1}: ${t.title} =====\n${t.text.trim()}`).join('\n\n')}`);
+  if (input.length > MAX_CHARS) throw badRequest('The selected drill-downs are too long together. Tick fewer.');
+
+  const out = await generateText((await getPrompt()).prompt, input, f);
+  const id = 'PD-' + crypto.randomBytes(8).toString('hex');
+  await q(
+    `insert into psm_tracker.prep_docs (id, row_key, company_key, company_name, candidate_name, round, sources, content, model, created_by, created_at)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [id, rowKey, companyKey(row.company_name), cellText(row.company_name), cellText(row.candidate_name), cellText(fields.round),
+      JSON.stringify(picked.map((t) => t.title)), out.text, out.model, caller.email, formatTimestamp()]);
+  // the document is already saved: if Google refuses, it can be created later from the same screen
+  try { return await publishPrepDoc(caller, id); } catch (e: any) { return { ...(await getPrepDoc(id)), docError: String(e?.message ?? e) }; }
+}
+
+/** Makes the Google Doc of a saved prep document (once). */
+export async function publishPrepDoc(caller: Caller, id: string) {
+  const d = await getPrepDoc(id);
+  if (d.docUrl) return d;
+  if (caller.role !== 'ADMIN' && caller.email !== d.createdBy) throw forbidden('Only the person who made this document or an admin can create its Google Doc.');
+  const title = [d.company, d.round, 'Interview prep'].filter(Boolean).join(' - ');
+  const out = await publisher(title, guideDocx(d.content));
+  await q(`update psm_tracker.prep_docs set doc_url = $2, shared = $3 where id = $1`, [id, out.url, out.shared]);
+  return getPrepDoc(id);
+}
+
+/** Everyone signed in can read every generated document. */
+export async function listPrepDocs() {
+  const r = await q(`select id, company_name, candidate_name, round, sources, model, created_by, created_at, doc_url, shared from psm_tracker.prep_docs order by created_at desc limit 500`);
+  return { docs: r.rows.map(summary) };
+}
+
+export async function getPrepDoc(id: string) {
+  const d = (await q(`select * from psm_tracker.prep_docs where id = $1`, [id])).rows[0];
+  if (!d) throw notFound('Prep document not found.');
+  return { ...summary(d), content: String(d.content) };
+}

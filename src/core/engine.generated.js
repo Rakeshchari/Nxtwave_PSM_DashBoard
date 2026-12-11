@@ -370,6 +370,7 @@ export function buildStudentIndex(rows) {
     var rowNum = r._row || i + 2;
     var name = cellText(r.Candidate_Name);
     if (!name && !cellText(r.Mobile_Number)) return; // blank row
+    if (isNoMobile(r.Mobile_Number)) return; // number still to be filled in: nothing to match yet
     var m = normalizeMobile(r.Mobile_Number);
     if (m.status === 'missing') {
       issues.push({ row: rowNum, type: 'MISSING_MOBILE', message: 'Row ' + rowNum + ' (' + name + '): no mobile number' });
@@ -503,8 +504,21 @@ export function planLegacyStudentImport(legacyValues, existingRows, now) {
  * @param existing    current Student_Master rows (objects with _row)
  * @param users       Users rows
  * @param onlyMentor  optional: import only this mentor's candidates (e.g. "Rakesh" for a demo)
- * @return {{add, fill, conflicts, unknownMentors, invalid, skipped, mentors, header}}
+ * Rows without a mobile are imported under a placeholder key (see noMobileKey) until the number is filled in;
+ * rows without a mentor are imported unassigned.
+ * @return {{add, fill, rekey, conflicts, unknownMentors, invalid, noMobile, rowKeys, skipped, mentors, header}}
  */
+/** Stand-in for a missing mobile. Letters only, so it can never be read as (or collide with) a phone number. */
+export function noMobileKey(identity) {
+  var s = lower(identity).replace(/\s+/g, ' ');
+  var letters = function (h) { return h.replace(/[^a-z0-9]/gi, '').replace(/\d/g, function (d) { return 'ghijklmnop'.charAt(+d); }); };
+  return 'nomobile-' + letters(stableHash(s)) + '-' + letters(stableHash('x' + s));
+}
+
+export function isNoMobile(v) { return /^nomobile-[a-z-]+$/.test(String(v || '')); }
+
+export function mobileKey_(v) { return isNoMobile(v) ? String(v) : normalizeMobile(v).value; }
+
 export function planAssignmentImport(values, existing, users, now, onlyMentor) {
   var A = {
     name: ['name', 'candidate name', 'student name', 'full name', 'candidate full name', 'student full name'],
@@ -532,31 +546,56 @@ export function planAssignmentImport(values, existing, users, now, onlyMentor) {
     userByEmail[lower(u.Email)] = u;
     if (cellText(u.Name)) userByName[lower(u.Name)] = u;
   });
-  var existingByMobile = {};
-  existing.forEach(function (s) { var m = normalizeMobile(s.Mobile_Number).value; if (m && !existingByMobile[m]) existingByMobile[m] = s; });
+  var existingByMobile = {}, byUid = {}, byEmail = {}, byName = {};
+  existing.forEach(function (s) {
+    var m = isNoMobile(s.Mobile_Number) ? s.Mobile_Number : normalizeMobile(s.Mobile_Number).value;
+    if (m && !existingByMobile[m]) existingByMobile[m] = s;
+    if (cellText(s.External_ID)) byUid[lower(s.External_ID)] = s;
+    if (cellText(s.Email)) byEmail[lower(s.Email)] = s;
+    if (cellText(s.Candidate_Name)) byName[lower(s.Candidate_Name)] = s;
+  });
+  var real = function (v) { var t = cellText(v); return /^#(n\/a|ref!|value!|name\?)$/i.test(t) || /^(n\/?a|-+)$/i.test(t) ? '' : t; };
 
-  var out = { add: [], fill: [], conflicts: [], unknownMentors: {}, invalid: [], skipped: 0, noMentor: 0, mentors: {}, header: values[hr] };
+  var out = { add: [], fill: [], rekey: [], conflicts: [], unknownMentors: {}, invalid: [], noMobile: [], rowKeys: {}, skipped: 0, noMentor: 0, mentors: {}, header: values[hr] };
   var seen = {}; // mobile -> { mentorKey, rowNum }
   var only = lower(onlyMentor);
 
-  for (var i = hr + 1; i < values.length; i++) {
-    var row = values[i], rowNum = i + 1;
+  // Rows with a mentor first, so a duplicate row without one never decides the owner.
+  var order = [], later = [];
+  for (var n = hr + 1; n < values.length; n++) (get(values[n], C.mentor) || get(values[n], C.mentorEmail) ? order : later).push(n);
+  order = order.concat(later);
+
+  for (var k = 0; k < order.length; k++) {
+    var i = order[k], row = values[i], rowNum = i + 1;
     var name = get(row, C.name), mentor = get(row, C.mentor), mentorEmail = lower(get(row, C.mentorEmail));
     if (!name && !get(row, C.mobile) && !mentor) continue;
     if (only && lower(mentor) !== only) continue;
+    var uid = real(get(row, C.userId)), email = real(get(row, C.email));
     var m = normalizeMobile(row[C.mobile]);
-    if (!m.value) { out.invalid.push('Row ' + rowNum + ' (' + (name || '?') + '): ' + (m.status === 'missing' ? 'no mobile' : 'invalid mobile "' + m.raw + '"')); continue; }
-    if (!mentor && !mentorEmail) { out.noMentor++; continue; } // not assigned yet: counted, not imported
+    var missing = !m.value;
+    if (missing) {
+      var why = m.status === 'missing' ? 'no mobile' : 'invalid mobile "' + m.raw + '"';
+      var identity = uid || email || real(name);
+      if (!real(name) || !identity) { out.invalid.push('Row ' + rowNum + ' (' + (name || '?') + '): ' + why + ' and no usable name'); continue; }
+      m = { value: noMobileKey(identity), raw: m.raw };
+      // Already in the portal under a number typed there: not a second person.
+      var same = (uid && byUid[lower(uid)]) || (email && byEmail[lower(email)]) || (!uid && !email && byName[lower(name)]) || null;
+      if (same && !existingByMobile[m.value]) { out.skipped++; continue; }
+      out.noMobile.push('Row ' + rowNum + ' (' + name + '): ' + why);
+    }
+    out.rowKeys[i] = m.value;
+    var assigned = !!(mentor || mentorEmail);
+    if (!assigned) out.noMentor++;
 
     var user = (mentorEmail && userByEmail[mentorEmail]) || userByName[lower(mentor)] || null;
     var psmName = user ? (cellText(user.Name) || mentor) : mentor;
     var psmEmail = user ? lower(user.Email) : mentorEmail;
-    if (!user) out.unknownMentors[mentor || mentorEmail] = (out.unknownMentors[mentor || mentorEmail] || 0) + 1;
-    out.mentors[psmName] = (out.mentors[psmName] || 0) + 1;
+    if (assigned && !user) out.unknownMentors[mentor || mentorEmail] = (out.unknownMentors[mentor || mentorEmail] || 0) + 1;
+    if (assigned) out.mentors[psmName] = (out.mentors[psmName] || 0) + 1;
 
     var mentorKey = psmEmail || lower(psmName);
     if (seen[m.value]) {
-      if (seen[m.value].mentorKey !== mentorKey) {
+      if (assigned && seen[m.value].mentorKey !== mentorKey) {
         out.conflicts.push('Mobile ' + m.value + ': row ' + seen[m.value].rowNum + ' and row ' + rowNum + ' have different mentors — not imported');
         seen[m.value].conflict = true;
       }
@@ -565,17 +604,25 @@ export function planAssignmentImport(values, existing, users, now, onlyMentor) {
     seen[m.value] = { mentorKey: mentorKey, rowNum: rowNum, conflict: false };
 
     var ex = existingByMobile[m.value];
+    if (!ex && !missing) {
+      // The number has now been filled in for someone imported without one.
+      var ids = [uid, email, real(name)];
+      for (var j = 0; j < ids.length && !ex; j++) {
+        var old = ids[j] ? noMobileKey(ids[j]) : '';
+        if (old && existingByMobile[old]) { ex = existingByMobile[old]; delete existingByMobile[old]; out.rekey.push({ from: old, to: m.value, raw: m.raw }); }
+      }
+    }
     if (ex) {
       var exKey = lower(ex.PSM_Email) || lower(ex.Assigned_PSM);
-      if (!exKey) out.fill.push({ row: ex._row, mobile: m.value, values: { Assigned_PSM: psmName, PSM_Email: psmEmail, Pool_Status: 'Active' } });
+      if (!assigned) out.skipped++;
+      else if (!exKey) out.fill.push({ row: ex._row, mobile: m.value, values: { Assigned_PSM: psmName, PSM_Email: psmEmail, Pool_Status: 'Active' } });
       else if (exKey !== mentorKey) out.conflicts.push('Mobile ' + m.value + ' (' + name + '): Student_Master says ' + cellText(ex.Assigned_PSM) +
         ', assignment sheet says ' + psmName + ' — left unchanged, edit Student_Master if the move is intended');
       else out.skipped++;
       continue;
     }
     out.add.push({ Candidate_ID: '', Candidate_Name: name, Mobile_Number: m.value, Email: get(row, C.email),
-      Assigned_PSM: psmName, PSM_Email: psmEmail, Pool_Status: 'Active', Created_At: now, Mobile_Raw: m.raw,
-      Notes: 'Imported from assignment sheet row ' + rowNum + (get(row, C.userId) ? ' (User ID ' + get(row, C.userId) + ')' : '') });
+      Assigned_PSM: psmName, PSM_Email: psmEmail, Pool_Status: 'Active', Created_At: now, Mobile_Raw: m.raw, User_ID: uid });
   }
   // Remove mobiles that turned out to be conflicting inside the source itself.
   out.add = out.add.filter(function (a) { return !seen[a.Mobile_Number].conflict; });
@@ -1142,7 +1189,7 @@ export function dashboardScope_(caller, viewAs) {
 export function studentByMobile_(students) {
   var map = {};
   students.forEach(function (s) {
-    var m = normalizeMobile(s.Mobile_Number).value;
+    var m = mobileKey_(s.Mobile_Number);
     if (m && !map[m]) map[m] = s;
   });
   return map;
@@ -1314,7 +1361,7 @@ export function syncHealth_(companies, syncRows) {
  * (admins may open anyone, including unmapped candidates).
  */
 export function buildCandidateHistory(t, caller, mobileInput) {
-  var mobile = normalizeMobile(mobileInput).value;
+  var mobile = mobileKey_(mobileInput);
   if (!mobile) throw new Error('Invalid mobile number');
   var student = studentByMobile_(t.students)[mobile];
   if (!isAdmin_(caller) && !(student && lower(student.PSM_Email) === caller.email)) {
@@ -1559,7 +1606,7 @@ export function importAssignedCandidates() {
 
 export function assignmentReport_(plan) {
   var lines = ['Added ' + plan.add.length + ' candidate(s); completed ' + plan.fill.length + ' existing row(s); ' +
-    plan.skipped + ' already up to date; ' + plan.noMentor + ' row(s) have no mentor yet (not imported).'];
+    plan.skipped + ' already up to date; ' + plan.noMentor + ' row(s) have no mentor yet.'];
   var mentors = Object.keys(plan.mentors);
   if (mentors.length) lines.push('Per mentor: ' + mentors.map(function (m) { return m + ' ' + plan.mentors[m]; }).join(', '));
   var unknown = Object.keys(plan.unknownMentors);

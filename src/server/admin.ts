@@ -44,11 +44,11 @@ async function checkAliases(email: string, name: string, aliases: string[]) {
 
 export async function listUsers(caller: Caller) {
   requireAdmin(caller);
-  const r = await q(`select email, name, aliases, role, active, created_at, created_by, last_login_at from psm_tracker.users order by active desc, role, name`);
+  const r = await q(`select email, name, aliases, pc_names, role, active, created_at, created_by, last_login_at from psm_tracker.users order by active desc, role, name`);
   const sizes = await q(`select psm_email, count(*)::int as n from psm_tracker.candidates where active = true and psm_email is not null group by psm_email`);
   const size = new Map(sizes.rows.map((s) => [s.psm_email, s.n]));
   return r.rows.map((u) => ({
-    email: u.email, name: u.name, aliases: parseAliases(u.aliases), role: u.role, active: u.active, poolSize: size.get(u.email) ?? 0,
+    email: u.email, name: u.name, aliases: parseAliases(u.aliases), pcNames: parseAliases(u.pc_names), role: u.role, active: u.active, poolSize: size.get(u.email) ?? 0,
     createdBy: u.created_by ?? '', lastLoginAt: u.last_login_at ? new Date(u.last_login_at).toISOString() : '',
   }));
 }
@@ -72,7 +72,7 @@ export async function addUser(caller: Caller, input: { email?: string; name?: st
   return { email, name, aliases, role, active: true };
 }
 
-export async function updateUser(caller: Caller, email: string, input: { name?: string; role?: string; active?: boolean; aliases?: string }) {
+export async function updateUser(caller: Caller, email: string, input: { name?: string; role?: string; active?: boolean; aliases?: string; pcNames?: string }) {
   requireAdmin(caller);
   const target = (await q(`select * from psm_tracker.users where email = $1`, [email.toLowerCase()])).rows[0];
   if (!target) throw notFound('User not found.');
@@ -88,6 +88,7 @@ export async function updateUser(caller: Caller, email: string, input: { name?: 
     if (admins <= 1) throw badRequest('There must always be at least one active admin.');
   }
   await q(`update psm_tracker.users set name = $2, role = $3, active = $4, aliases = $5 where email = $1`, [target.email, next.name, next.role, next.active, aliases.join(', ')]);
+  if (input.pcNames !== undefined) await q(`update psm_tracker.users set pc_names = $2 where email = $1`, [target.email, parseAliases(input.pcNames).join(', ')]);
   let warning = '';
   if (!next.active) {
     const n = (await q(`select count(*)::int as n from psm_tracker.candidates where psm_email = $1 and active = true`, [target.email])).rows[0].n;
@@ -252,15 +253,15 @@ export async function previewAssignmentTab(caller: Caller, link: string, tab: st
   try { values = await sheetSource().values(id, tab); } catch (e: any) { throw badRequest(e?.message ?? String(e)); }
   const { planAssignmentImport } = await import('@/core');
   const users = await matchingUsers();
-  const existing = (await q(`select c.mobile, c.name, c.psm_email, u.name as psm_name from psm_tracker.candidates c left join psm_tracker.users u on u.email = c.psm_email`)).rows
-    .map((c, i) => ({ _row: i + 2, Candidate_Name: c.name, Mobile_Number: c.mobile, Assigned_PSM: c.psm_name ?? '', PSM_Email: c.psm_email ?? '' }));
+  const { importExisting } = await import('./pool');
+  const existing = await importExisting();
   const firstRow = (values[0] ?? []).map((h) => cellText(h)).filter(Boolean).slice(0, 40);
   try {
     const plan = planAssignmentImport(values, existing, users, '', '');
     return {
       ok: true, rows: Math.max(0, values.length - 1), header: (plan.header ?? []).map((h: unknown) => cellText(h)).filter(Boolean).slice(0, 40),
       toAdd: plan.add.length, toFill: plan.fill.length, alreadyPresent: plan.skipped, noMentor: plan.noMentor,
-      perMentor: plan.mentors, unknownMentors: Object.keys(plan.unknownMentors), conflicts: plan.conflicts.length, invalid: plan.invalid.length,
+      perMentor: plan.mentors, unknownMentors: Object.keys(plan.unknownMentors), conflicts: plan.conflicts.length, invalid: plan.invalid.length, noMobile: plan.noMobile.length,
     };
   } catch (e: any) {
     return { ok: false, rows: Math.max(0, values.length - 1), header: firstRow, error: e?.message ?? String(e) };

@@ -9,7 +9,7 @@
  *  - removing keeps the record (tracking stops); adding the same mobile again restores it
  *  - every change is written to pool_audit with before → after
  */
-import { CONFIG, cellText, formatId, formatTimestamp, normalizeMobile, parseIdNumber, type Caller, type Row } from '@/core';
+import { CONFIG, cellText, formatId, formatTimestamp, isNoMobile, normalizeMobile, parseIdNumber, type Caller, type Row } from '@/core';
 import { q, tx, type Q } from './db';
 import { parseCandidateDetails } from './candidate-details';
 import { badRequest, conflict, forbidden, notFound } from './errors';
@@ -66,6 +66,13 @@ async function activePsm(email: string) {
  */
 async function moveNotifications(db: Q, mobile: string, to: string | null) {
   await db.query(`update psm_tracker.notifications set psm_email = $2 where mobile = $1 and psm_email <> $2`, [mobile, to ?? '']);
+}
+
+/** A candidate imported without a mobile got one: everything stored under the placeholder moves to the number. */
+async function moveMobile(db: Q, from: string, to: string) {
+  for (const table of ['job_applications', 'resume_updates', 'notifications']) {
+    await db.query(`update psm_tracker.${table} set mobile = $2 where mobile = $1`, [from, to]);
+  }
 }
 
 async function nextCode(): Promise<string> {
@@ -135,7 +142,7 @@ function parseDetails(v: unknown) { try { return JSON.parse(typeof v === 'string
 
 /** Same as candidateDetails, found by mobile number (the company-history window only knows the mobile). */
 export async function candidateDetailsByMobile(caller: Caller, mobileInput: string) {
-  const mobile = normalizeMobile(mobileInput).value;
+  const mobile = isNoMobile(mobileInput) ? mobileInput : normalizeMobile(mobileInput).value;
   if (!mobile) throw badRequest('Invalid mobile number.');
   const r = await q(`select id from psm_tracker.candidates where mobile = $1`, [mobile]);
   if (!r.rows[0]) throw notFound('This candidate is not in a PSM pool.');
@@ -197,8 +204,8 @@ export async function setTags(caller: Caller, id: number, tags: unknown) {
  * (matched by mobile). Details are refreshed; owner, notes and tags are never touched, except that EMPTY tags are
  * seeded once from the sheet's "Priority Tag".
  */
-async function refreshDetails(values: any[][], headerRow: number, onlyMentor: string) {
-  const parsed = parseCandidateDetails(values, headerRow, onlyMentor);
+async function refreshDetails(values: any[][], headerRow: number, onlyMentor: string, rowKeys: Record<number, string>) {
+  const parsed = parseCandidateDetails(values, headerRow, onlyMentor, rowKeys);
   if (!parsed.size) return 0;
   const now = formatTimestamp();
   const rows = (await q(`select id, mobile, details, tags from psm_tracker.candidates`)).rows;
@@ -285,7 +292,7 @@ export async function updateCandidate(caller: Caller, id: number, input: Candida
   if (input.name !== undefined) { const n = clean(input.name); if (!n) throw badRequest('Name cannot be empty.'); next.name = n; }
   if (input.email !== undefined) { const e = clean(input.email).toLowerCase(); if (!validEmail(e)) throw badRequest('Email address is not valid.'); next.email = e || null; }
   if (input.notes !== undefined) next.notes = clean(input.notes, 1000) || null;
-  if (input.mobile !== undefined) {
+  if (input.mobile !== undefined && !(isNoMobile(row.mobile) && !cellText(input.mobile))) {
     const m = normalizeMobile(input.mobile);
     if (!m.value || m.status === 'multiple') throw badRequest('Enter one valid mobile number.');
     if (m.value !== row.mobile) {
@@ -303,6 +310,7 @@ export async function updateCandidate(caller: Caller, id: number, input: Candida
     await db.query(
       `update psm_tracker.candidates set ${keys.map((k, i) => `${k} = $${i + 2}`).join(', ')}, updated_at = now(), updated_by = $${keys.length + 2} where id = $1`,
       [id, ...keys.map((k) => next[k]), caller.email]);
+    if (next.mobile && isNoMobile(row.mobile)) await moveMobile(db, row.mobile, String(next.mobile));
     const after = pick(await getCandidate(id, db));
     await audit(db, id, 'EDIT', caller.email, pick(row), after);
     return after;
@@ -366,44 +374,77 @@ export async function importAssignments(caller: Caller, values: any[][], onlyMen
   if (!isAdmin(caller)) throw forbidden();
   const { planAssignmentImport } = await import('@/core');
   const users = await matchingUsers();
-  const existing = (await q(`select c.*, u.name as psm_name from psm_tracker.candidates c left join psm_tracker.users u on u.email = c.psm_email`)).rows
-    .map((c, i) => ({ _row: i + 2, _id: c.id, Candidate_Name: c.name, Mobile_Number: c.mobile, Assigned_PSM: c.psm_name ?? '', PSM_Email: c.psm_email ?? '' }));
+  const existing = await importExisting();
   const plan = planAssignmentImport(values, existing, users, '', onlyMentor);
   const known = new Set(users.map((u) => u.Email));
-  let added = 0, filled = 0, unassigned = 0;
-  for (const a of plan.add) {
-    const psm = known.has(a.PSM_Email) ? a.PSM_Email : null;
-    if (!psm) unassigned++;
-    try {
-      await tx(async (db) => {
-        const code = await nextCode();
-        const r = await db.query(
-          `insert into psm_tracker.candidates (code, name, mobile, mobile_raw, email, external_id, psm_email, active, notes, created_by, updated_by)
-           values ($1, $2, $3, $4, $5, $6, $7, true, $8, $9, $9) returning *`,
-          [code, a.Candidate_Name, a.Mobile_Number, a.Mobile_Raw, a.Email || null, (a.Notes.match(/User ID (\S+)\)/) ?? [])[1] ?? null,
-            psm, psm ? null : `Mentor "${a.Assigned_PSM}" is not a user yet`, caller.email]);
-        await audit(db, r.rows[0].id, 'IMPORT', caller.email, null, pick(r.rows[0]));
-      });
-      added++;
-    } catch (e: any) {
-      if (!/duplicate|unique/i.test(e?.message ?? '')) throw e;
-    }
+  let added = 0, filled = 0, unassigned = 0, mobilesAdded = 0;
+
+  for (const r of plan.rekey) {
+    const ex = existing.find((x) => x.Mobile_Number === r.from);
+    if (!ex) continue;
+    await tx(async (db) => {
+      const before = pick(await getCandidate(ex._id, db));
+      await db.query(`update psm_tracker.candidates set mobile = $2, mobile_raw = $3, updated_at = now(), updated_by = $4 where id = $1`, [ex._id, r.to, r.raw, caller.email]);
+      await moveMobile(db, r.from, r.to);
+      await audit(db, ex._id, 'IMPORT', caller.email, before, pick(await getCandidate(ex._id, db)));
+    });
+    mobilesAdded++;
   }
+
+  // Inserted in groups: a few hundred one by one takes too long for one request.
+  let next = parseIdNumber(await nextCode(), CONFIG.ID.CANDIDATE_PREFIX);
+  for (let i = 0; i < plan.add.length; i += 50) {
+    const chunk: Row[] = plan.add.slice(i, i + 50);
+    await tx(async (db) => {
+      const params: unknown[] = [];
+      const tuples = chunk.map((a) => {
+        const psm = known.has(a.PSM_Email) ? a.PSM_Email : null;
+        const row = [formatId(CONFIG.ID.CANDIDATE_PREFIX, next++), a.Candidate_Name, a.Mobile_Number, a.Mobile_Raw || null, a.Email || null, a.User_ID || null,
+          psm, !psm && a.Assigned_PSM ? `Mentor "${a.Assigned_PSM}" is not a user yet` : null, caller.email];
+        const at = params.length;
+        params.push(...row);
+        const p = row.map((_, j) => `$${at + j + 1}`);
+        return `(${p.slice(0, 8).join(', ')}, true, ${p[8]}, ${p[8]})`;
+      });
+      const r = await db.query(
+        `insert into psm_tracker.candidates (code, name, mobile, mobile_raw, email, external_id, psm_email, notes, active, created_by, updated_by)
+         values ${tuples.join(', ')} on conflict (mobile) do nothing returning *`, params);
+      if (!r.rows.length) return;
+      const log: unknown[] = [];
+      const entries = r.rows.map((c: Row) => {
+        const at = log.length;
+        log.push(c.id, caller.email, JSON.stringify(pick(c)));
+        return `($${at + 1}, 'IMPORT', $${at + 2}, null, $${at + 3})`;
+      });
+      await db.query(`insert into psm_tracker.pool_audit (candidate_id, action, changed_by, before_json, after_json) values ${entries.join(', ')}`, log);
+      added += r.rows.length;
+      unassigned += r.rows.filter((c: Row) => !c.psm_email).length;
+    });
+  }
+
   for (const f of plan.fill) {
     const ex = existing.find((x) => x._row === f.row);
     if (!ex || !known.has(f.values.PSM_Email)) continue;
     await tx(async (db) => {
       const before = pick(await getCandidate(ex._id, db));
       await db.query(`update psm_tracker.candidates set psm_email = $2, updated_at = now(), updated_by = $3 where id = $1 and psm_email is null`, [ex._id, f.values.PSM_Email, caller.email]);
+      await moveNotifications(db, String(before.mobile), f.values.PSM_Email);
       await audit(db, ex._id, 'IMPORT', caller.email, before, pick(await getCandidate(ex._id, db)));
     });
     filled++;
   }
   const headerRow = values.findIndex((r) => r === plan.header);
-  const detailsUpdated = headerRow >= 0 ? await refreshDetails(values, headerRow, onlyMentor) : 0;
+  const detailsUpdated = headerRow >= 0 ? await refreshDetails(values, headerRow, onlyMentor, plan.rowKeys) : 0;
   return {
-    added, filled, detailsUpdated, alreadyPresent: plan.skipped, noMentor: plan.noMentor, unassigned,
+    added, filled, detailsUpdated, mobilesAdded, alreadyPresent: plan.skipped, noMentor: plan.noMentor, unassigned,
     unknownMentors: Object.keys(plan.unknownMentors), conflicts: plan.conflicts.slice(0, 50), invalid: plan.invalid.slice(0, 50),
-    perMentor: plan.mentors,
+    noMobile: plan.noMobile.slice(0, 50), perMentor: plan.mentors,
   };
+}
+
+/** Candidates already in the portal, in the shape the import planner matches against. */
+export async function importExisting() {
+  return (await q(`select c.*, u.name as psm_name from psm_tracker.candidates c left join psm_tracker.users u on u.email = c.psm_email order by c.id`)).rows
+    .map((c, i) => ({ _row: i + 2, _id: c.id, Candidate_Name: c.name, Mobile_Number: c.mobile, Email: c.email ?? '', External_ID: c.external_id ?? '',
+      Assigned_PSM: c.psm_name ?? '', PSM_Email: c.psm_email ?? '' }));
 }

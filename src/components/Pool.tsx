@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ago, api, fmtDateTime } from '@/lib/client';
+import { ago, api, fmtDateTime, noMobile, showMobile } from '@/lib/client';
 import { CandidateDetailsModal } from './CandidateDetails';
 import { Icon } from './icons';
 import { Empty, Modal, Person, Pill, useToast } from './ui';
@@ -147,7 +147,7 @@ export function Pool({ me, psms, openHistory, onChanged }: {
               {shown.map((c) => (
                 <tr key={c.id} className={c.active ? '' : 'off'}>
                   <td><button className="link plain" title="Open details, assessment and tags" onClick={() => setDetailFor(c)}><Person name={c.name} sub={c.active ? c.code : <Pill label="Removed" />} /></button></td>
-                  <td><div className="num">{c.mobile}</div><div className="small muted cell-clip" title={c.email || ''}>{c.email || '—'}</div></td>
+                  <td><div className="num">{showMobile(c.mobile)}</div><div className="small muted cell-clip" title={c.email || ''}>{c.email || '—'}</div></td>
                   {scope !== 'mine' && <td>{c.psmName || <Pill label="Unassigned" kind="OnHold" />}</td>}
                   <td><div className="tags">{c.tags.length ? c.tags.slice(0, 3).map((t) => <span key={t} className="tag">{t}</span>) : <span className="muted">—</span>}{c.tags.length > 3 ? <span className="small muted">+{c.tags.length - 3}</span> : null}</div></td>
                   <td className="num">{c.applications ? <button className="link" onClick={() => openHistory(c.mobile)}>{c.applications}</button> : '0'}</td>
@@ -199,7 +199,7 @@ function CandidateForm({ cand, isAdmin, psms, defaultPsm, onClose, onSaved }: {
   cand: Cand | null; isAdmin: boolean; psms: { email: string; name: string }[]; defaultPsm: string; onClose: () => void; onSaved: () => void;
 }) {
   const toast = useToast();
-  const [form, setForm] = useState({ name: cand?.name ?? '', mobile: cand?.mobile ?? '', email: cand?.email ?? '', notes: cand?.notes ?? '', psmEmail: defaultPsm });
+  const [form, setForm] = useState({ name: cand?.name ?? '', mobile: cand && !noMobile(cand.mobile) ? cand.mobile : '', email: cand?.email ?? '', notes: cand?.notes ?? '', psmEmail: defaultPsm });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = (k: keyof typeof form) => (e: any) => setForm({ ...form, [k]: e.target.value });
@@ -227,7 +227,7 @@ function CandidateForm({ cand, isAdmin, psms, defaultPsm, onClose, onSaved }: {
       <form onSubmit={save} className="form-grid" style={{ gridTemplateColumns: '1fr' }}>
         <label className="field">Full name<input type="text" value={form.name} onChange={set('name')} required maxLength={200} autoFocus /></label>
         <label className="field">Mobile number
-          <input type="tel" value={form.mobile} onChange={set('mobile')} required disabled={!!cand?.mobileLocked} placeholder="10-digit mobile, +91 optional" />
+          <input type="tel" value={form.mobile} onChange={set('mobile')} required={!cand || !noMobile(cand.mobile)} disabled={!!cand?.mobileLocked} placeholder="10-digit mobile, +91 optional" />
           {cand?.mobileLocked && <span className="small">Locked: company activity is already tracked under this number.</span>}
         </label>
         <label className="field">Email (optional)<input type="email" value={form.email} onChange={set('email')} maxLength={200} /></label>

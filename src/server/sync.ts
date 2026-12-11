@@ -313,9 +313,10 @@ export async function runSync(opts: { mode: 'quick' | 'full'; companyId?: string
     const modified = await Promise.all(companies.map((c, i) => src.modifiedAt(cellText(c.Spreadsheet_ID))
       .catch((e: any) => { lost[i] = /Cannot open/i.test(e?.message ?? ''); return ''; })));
     let failedWrite = false;
+    const pcNew = await (await import('./pc')).pcUnread(companies);
     for (let i = 0; i < companies.length; i++) {
       const cfg = companies[i];
-      if (opts.mode === 'quick' && !forceAll && !companyNeedsRead(cfg, modified[i], lost[i])) { result.unchanged++; continue; }
+      if (opts.mode === 'quick' && !forceAll && !pcNew.has(cfg.Company_ID) && !companyNeedsRead(cfg, modified[i], lost[i])) { result.unchanged++; continue; }
       const r = await syncCompany(src, cfg, studentIndex, aliasIndex, runId, { quiet: opts.mode === 'quick', modifiedAt: modified[i] });
       result.companies.push(r);
       if (/^Write:/.test(r.errors)) failedWrite = true;
@@ -354,8 +355,9 @@ export async function syncCompany(src: SheetSource, cfg: Row, studentIndex: Stud
   const startedAt = formatTimestamp();
   const out: CompanyRun = { companyId: cfg.Company_ID, companyName: cfg.Company_Name, status: '', records: 0, ignored: 0, changes: 0, notifications: 0, errors: '', warnings: [] };
   let result: ReturnType<typeof processCompany> | null = null;
+  let values: Awaited<ReturnType<typeof readCompany>> = [];
   try {
-    const values = await readCompany(src, cfg);
+    values = await readCompany(src, cfg);
     const snaps = await q(`select * from psm_tracker.snapshots where company_id = $1`, [cfg.Company_ID]);
     result = processCompany({
       company: cfg, values, snapshotRows: snaps.rows.map((s) => fromDb(SNAPSHOT, s)), studentIndex, aliasIndex,
@@ -412,6 +414,11 @@ export async function syncCompany(src: SheetSource, cfg: Row, studentIndex: Stud
   } catch (e: any) {
     out.status = ST.FAILED;
     out.errors = 'Write: ' + (e?.message ?? e) + ' (nothing was saved for this company; the next check retries)';
+  }
+  // The PSM who follows this company's PC / ISE hears about every candidate's stage change.
+  if (result && out.status !== ST.FAILED) {
+    try { out.notifications += await (await import('./pc')).trackPcStages(cfg, values, result.mapping); }
+    catch (e: any) { out.warnings.push('PC updates: ' + (e?.message ?? e)); }
   }
   return out;
 }

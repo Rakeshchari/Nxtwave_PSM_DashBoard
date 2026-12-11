@@ -39,6 +39,8 @@ export const stableHash: (s: string) => string = core.stableHash;
 export const buildStudentIndex: (rows: Row[]) => StudentIndex = core.buildStudentIndex;
 export const resolveOwner: (idx: StudentIndex, mobile: string) => Owner = core.resolveOwner;
 export const planAssignmentImport: (values: Values, existing: Row[], users: Row[], now: string, onlyMentor?: string) => any = core.planAssignmentImport;
+export const noMobileKey: (identity: string) => string = core.noMobileKey;
+export const isNoMobile: (v: unknown) => boolean = core.isNoMobile;
 export const planMainSheetImport: (values: Values, linkAt: (r: number, c: number) => string, existing: Row[], nextNum: number, now: string) => any = core.planMainSheetImport;
 
 export const buildAliasIndex: (rows: Row[]) => any = core.buildAliasIndex;

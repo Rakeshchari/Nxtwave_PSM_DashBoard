@@ -324,16 +324,16 @@ export type TaskView = ReturnType<typeof shape>;
 /** scope: null = everything (admins), otherwise one PSM's email. */
 export async function listTasks(caller: Caller, viewAs?: string | null) {
   const scope = caller.role === 'ADMIN' ? (viewAs ? viewAs.toLowerCase() : null) : caller.email;
-  const r = await q(
-    `select t.*, u.name as psm_user_name from psm_tracker.tasks t left join psm_tracker.users u on u.email = t.psm_email
-      where t.present = true and not t.ignored ${scope === null ? '' : 'and t.psm_email = $1'} order by t.first_seen_at desc, t.sheet_row desc`,
-    scope === null ? [] : [scope]);
-  const w = await resolveWriter();
-  const { id, tab } = await taskSheet();
+  const [r, w, { id, tab }, lastRead, lastError] = await Promise.all([
+    q(`select t.*, u.name as psm_user_name from psm_tracker.tasks t left join psm_tracker.users u on u.email = t.psm_email
+        where t.present = true and not t.ignored ${scope === null ? '' : 'and t.psm_email = $1'} order by t.first_seen_at desc, t.sheet_row desc`,
+      scope === null ? [] : [scope]),
+    resolveWriter(), taskSheet(), getSetting(S.TASK_LAST_READ), getSetting(S.TASK_LAST_ERROR),
+  ]);
   return {
     tasks: r.rows.map((t) => shape(t, !!w)), scope,
     sheet: { configured: !!id, link: id ? `https://docs.google.com/spreadsheets/d/${id}/edit` : '', tab, canWrite: !!w,
-      writeAccount: w?.accountEmail ?? '', lastRead: await getSetting(S.TASK_LAST_READ), lastError: await getSetting(S.TASK_LAST_ERROR) },
+      writeAccount: w?.accountEmail ?? '', lastRead, lastError },
   };
 }
 
@@ -353,6 +353,13 @@ export async function getTask(caller: Caller, key: string) {
     task: shape(t, !!(await resolveWriter())),
     audit: audit.rows.map((a) => { let d = {}; try { d = JSON.parse(a.detail_json); } catch { /* ignore */ } return { action: a.action, by: a.changed_by, at: a.changed_at, detail: d }; }),
   };
+}
+
+/** Edge / academy / external applicants of this task's company, from its internal sheet. */
+export async function taskApplicants(caller: Caller, key: string) {
+  const t = await loadTask(caller, key);
+  const { applicantMix } = await import('./applicant-mix');
+  return applicantMix(parseSheetLink(t.internal_sheet).id, t.job_id);
 }
 
 /** Pending / open counts for the sidebar badge and overview. */

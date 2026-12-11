@@ -48,3 +48,7 @@ export function ago(ts?: string) {
   const h = Math.round(mins / 60);
   return h < 24 ? `${h} h ago` : fmtDateTime(ts);
 }
+
+/** Candidates imported before their number was known carry a placeholder in place of the mobile. */
+export const noMobile = (m?: string) => !!m && m.startsWith('nomobile-');
+export const showMobile = (m?: string) => (noMobile(m) ? 'No mobile yet' : m ?? '');

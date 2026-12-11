@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { api, fmtDate, fmtDateTime } from '@/lib/client';
+import { api, fmtDate, fmtDateTime, showMobile } from '@/lib/client';
 import { CandidateInfo } from './CandidateDetails';
 import { Icon } from './icons';
 import { Avatar, Modal, Pill, Skeleton, Transition } from './ui';
@@ -37,7 +37,7 @@ export function HistoryModal({ mobile, onClose }: { mobile: string; onClose: () 
             <Avatar name={h.candidate.name || h.candidate.mobile} lg />
             <div style={{ minWidth: 0 }}>
               <h2>{h.candidate.name || h.candidate.mobile}</h2>
-              <div className="muted small">{[h.candidate.candidateId, h.candidate.mobile, h.candidate.email].filter(Boolean).join(' · ')}</div>
+              <div className="muted small">{[h.candidate.candidateId, showMobile(h.candidate.mobile), h.candidate.email].filter(Boolean).join(' · ')}</div>
             </div>
             <span className="spacer" style={{ marginLeft: 'auto' }} />
             <div style={{ textAlign: 'right', paddingRight: 36 }}>

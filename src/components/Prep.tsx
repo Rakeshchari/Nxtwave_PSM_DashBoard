@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, fmtDateTime } from '@/lib/client';
 import { Icon } from './icons';
 import { Empty, Modal, Person, Pill, useToast } from './ui';
+import { PrepDocBuilder } from './PrepDocs';
 
 interface PrepRow {
   key: string; row: number; present: boolean; baseline: boolean; interviewMs: number | null;
@@ -60,6 +61,7 @@ export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpe
   const [company, setCompany] = useState('');
   const [day, setDay] = useState('');
   const [kind, setKind] = useState<'' | 'yet' | 'tbf'>('');
+  const [limit, setLimit] = useState(100);
   const load = useCallback(() => {
     api('GET', `prep${scopeAs ? `?viewAs=${encodeURIComponent(scopeAs)}` : ''}`).then(setRes).catch((e) => toast(e.message, true));
   }, [scopeAs, toast]);
@@ -115,7 +117,7 @@ export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpe
       ) : (
         <div className="panel table-wrap"><table>
           <thead><tr><th>Candidate</th><th>Company</th><th>Interview</th><th>Round</th>{adminView && <th>PSM</th>}<th>Prep</th><th></th></tr></thead>
-          <tbody>{shown.map((r) => (
+          <tbody>{shown.slice(0, limit).map((r) => (
             <tr key={r.key} className="click" onClick={() => setOpenKey(r.key)}>
               <td><Person name={r.candidate} sub={r.mobile} /></td>
               <td><b>{r.company || '—'}</b><div className="small muted">{r.product}</div></td>
@@ -134,7 +136,9 @@ export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpe
                   <button className="btn ghost sm" onClick={(e) => { e.stopPropagation(); setOpenKey(r.key); }}>Open</button>
                 </div></td>
             </tr>))}</tbody>
-        </table></div>
+        </table>
+          {shown.length > limit && <div style={{ padding: 12, textAlign: 'center' }}><button className="btn ghost sm" onClick={() => setLimit(limit + 200)}>Show more ({shown.length - limit} left)</button></div>}
+        </div>
       )}
       {openKey && <PrepModal rowKey={openKey} onClose={() => setOpenKey(null)} onSaved={() => { load(); onChanged(); }} />}
     </>
@@ -231,7 +235,7 @@ function PrepModal({ rowKey, onClose, onSaved }: { rowKey: string; onClose: () =
     </div>
   );
   return (
-    <Modal onClose={onClose}>
+    <Modal wide onClose={onClose}>
       <div className="task-head">
         <div>
           <h2 style={{ margin: 0 }}>{p.candidate || 'Candidate'}</h2>
@@ -254,7 +258,10 @@ function PrepModal({ rowKey, onClose, onSaved }: { rowKey: string; onClose: () =
         <Link href={p.recording} label="Recording" /><Link href={p.transcript} label="Transcript" />
       </div>
 
-      <form className="task-form" onSubmit={submit} style={{ marginTop: 14 }}>
+      <div className="prep-cols">
+      <PrepDocBuilder rowKey={rowKey} round={p.round} onLink={(url) => setForm((f) => ({ ...f, prepDoc: url }))} />
+
+      <form className="task-form" onSubmit={submit}>
         <div className="prep-head"><b>Prep</b>
           <button type="button" className="btn ghost sm" onClick={fillNow} title="Prep given: Yes, today, now">Fill “Yes · today · now”</button></div>
         <div className="prep-grid">
@@ -271,7 +278,7 @@ function PrepModal({ rowKey, onClose, onSaved }: { rowKey: string; onClose: () =
               {isUrl((form.prepDoc ?? '').trim()) && <a className="btn ghost" href={(form.prepDoc ?? '').trim()} target="_blank" rel="noreferrer"><Icon name="arrow" size={14} /> Open</a>}
             </span></label>
           <label className="field" style={{ gridColumn: '1 / -1' }}>Remarks
-            <textarea rows={3} value={form.prepRemarks ?? ''} onChange={set('prepRemarks')} placeholder="What was covered, how the candidate responded…" /></label>
+            <textarea rows={2} value={form.prepRemarks ?? ''} onChange={set('prepRemarks')} placeholder="What was covered, how the candidate responded…" /></label>
         </div>
 
         <div className="prep-more-bar" role="group" aria-label="More details">
@@ -282,13 +289,15 @@ function PrepModal({ rowKey, onClose, onSaved }: { rowKey: string; onClose: () =
         </div>
         {MORE.filter((g) => open[g.id]).map((g) => <div key={g.id}><h4 className="prep-sub">{g.label}</h4>{group(g)}</div>)}
 
-        <div className="task-actions">
-          <button className="btn" disabled={!canSend}><Icon name="sheet" size={15} /> {busy ? 'Updating…' : 'Update the sheet'}</button>
-          {w.status === 'FAILED' || w.status === 'PENDING' ? <button type="button" className="btn ghost" disabled={busy} onClick={retry}>Try the pending update again</button> : null}
-          <button type="button" className="btn ghost" onClick={onClose}>Close</button>
-        </div>
-        <div className="small muted">
-          {changedKeys.length ? `${changedKeys.length} field(s) will be written to row ${p.row}.` : 'Change a field to enable the update.'} Only the cells you change are written; the rest of the row is never touched. You can update again any time.
+        <div className="prep-actions">
+          <div className="task-actions">
+            <button className="btn" disabled={!canSend}><Icon name="sheet" size={15} /> {busy ? 'Updating…' : 'Update the sheet'}</button>
+            {w.status === 'FAILED' || w.status === 'PENDING' ? <button type="button" className="btn ghost" disabled={busy} onClick={retry}>Try the pending update again</button> : null}
+            <button type="button" className="btn ghost" onClick={onClose}>Close</button>
+          </div>
+          <div className="small muted">
+            {changedKeys.length ? `${changedKeys.length} field(s) will be written to row ${p.row}. Nothing else in the sheet changes.` : 'Change a field to enable the update.'}
+          </div>
         </div>
         {w.status && (
           <div className={'write-status ' + w.status}>
@@ -297,6 +306,7 @@ function PrepModal({ rowKey, onClose, onSaved }: { rowKey: string; onClose: () =
               : w.status === 'PENDING' ? <>Saved. Waiting to be written: {w.error || 'it will be written on the next check.'}</> : <>Not written: {w.error}</>}</span>
           </div>)}
       </form>
+      </div>
     </Modal>
   );
 }

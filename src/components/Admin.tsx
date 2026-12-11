@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, fmtDateTime } from '@/lib/client';
 import { Empty, Modal, Pill, useToast } from './ui';
+import { PrepPromptPanel } from './PrepDocs';
 
 // ====================================================================== Users
 export function Users({ me }: { me: { email: string } }) {
@@ -37,7 +38,7 @@ export function Users({ me }: { me: { email: string } }) {
       <h2>Users</h2>
       {!users ? <Empty>Loading…</Empty> : (
         <div className="panel table-wrap"><table>
-          <thead><tr><th>Name</th><th>Also known as</th><th>Email</th><th>Role</th><th>Pool</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>Name</th><th>Also known as</th><th>Follows PC / ISE</th><th>Email</th><th>Role</th><th>Pool</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead>
           <tbody>{users.map((u) => (
             <tr key={u.email} className={u.active ? '' : 'off'}>
               <td><b>{u.name}</b></td>
@@ -46,6 +47,11 @@ export function Users({ me }: { me: { email: string } }) {
                   const v = window.prompt(`Other spellings of "${u.name}" used in the sheets (comma-separated, blank = none):`, (u.aliases ?? []).join(', '));
                   if (v !== null) patch(u, { aliases: v }, 'Names saved');
                 }}>{u.aliases?.length ? 'edit' : 'add'}</button></td>
+              <td className="small">{u.pcNames?.length ? u.pcNames.join(', ') : <span className="muted">—</span>}{' '}
+                <button className="link small" onClick={() => {
+                  const v = window.prompt(`PC / ISE whose companies "${u.name}" follows, as written in the Main sheet (comma-separated, blank = none):`, (u.pcNames ?? []).join(', '));
+                  if (v !== null) patch(u, { pcNames: v }, 'Saved — their companies’ stage changes will notify this PSM');
+                }}>{u.pcNames?.length ? 'edit' : 'add'}</button></td>
               <td>{u.email}</td><td><Pill label={u.role === 'ADMIN' ? 'Admin' : 'PSM'} kind={u.role} /></td>
               <td className="num">{u.poolSize}</td><td className="small">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : 'never'}</td>
               <td>{u.active ? <Pill label="Active" kind="on" /> : <Pill label="No access" />}</td>
@@ -263,7 +269,7 @@ function GoogleAccountPanel({ info, onChange }: { info: any; onChange: (s: any) 
       const code: string = await new Promise((resolve, reject) => {
         google.accounts.oauth2.initCodeClient({
           client_id: cfg.googleClientId, ux_mode: 'popup', select_account: true,
-          scope: 'openid email https://www.googleapis.com/auth/spreadsheets',
+          scope: 'openid email https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/documents.readonly https://www.googleapis.com/auth/drive.file',
           callback: (r: any) => (r.code ? resolve(r.code) : reject(new Error(r.error_description || r.error || 'Cancelled'))),
           error_callback: (e: any) => reject(new Error(e?.message || e?.type || 'Cancelled')),
         }).requestCode();
@@ -282,6 +288,7 @@ function GoogleAccountPanel({ info, onChange }: { info: any; onChange: (s: any) 
     <div className="panel pad" style={{ marginTop: 16 }}>
       <h2>Google account for sheet updates</h2>
       <p className="small">When a PSM clicks <b>Update the sheet</b>, the portal writes Input, Output, Shortlisting Logic and Delivered date &amp; time into the PSM task sheet <b>as this account</b>. Use a company account that can edit the task sheet. Only those 4 cells are ever written; your password is never seen or stored.</p>
+      {ga.connected && !(ga.docs && ga.drive) && <div className="alert warn"><div><b>Google Docs and Drive are not both allowed yet.</b> Click <b>Switch account</b>, choose the same account and tick all the boxes. They are needed to read drill-downs and create prep documents.</div></div>}
       {ga.connected ? (
         <div className="toolbar">
           <Pill label="Connected" kind="Active" /> <span><b>{ga.email}</b> <span className="small muted">· since {fmtDateTime(ga.connectedAt)} by {ga.connectedBy}</span></span>
@@ -292,7 +299,7 @@ function GoogleAccountPanel({ info, onChange }: { info: any; onChange: (s: any) 
       ) : ga.available ? (
         <div className="toolbar">
           <button className="btn" disabled={busy} onClick={connect}>{busy ? 'Waiting for Google…' : 'Connect Google account'}</button>
-          <span className="small muted">Google may show “Google hasn’t verified this app” — choose <b>Advanced → Go to PSM-Dashboard</b>, then allow <b>See, edit… your Google Sheets</b>.</span>
+          <span className="small muted">Google may show “Google hasn’t verified this app” — choose <b>Advanced → Go to PSM-Dashboard</b>, then tick all the boxes (Google Sheets, Docs and Drive).</span>
         </div>
       ) : (
         <p className="small" style={{ color: 'var(--warn-ink)' }}>Not available: the server needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.</p>
@@ -344,9 +351,10 @@ function SheetTabPicker({ kind, label, sheet, tab, onSheet, onTab, needs, lockSh
       {preview && (preview.ok ? (
         <div className="write-status WRITTEN" style={{ display: 'block' }}>
           {kind === 'assignment' ? (
-            <><b>“{preview.tab}” can be imported.</b> {preview.rows} rows · would add <b>{preview.toAdd}</b> new candidate(s) · {preview.alreadyPresent} already in the portal · {preview.noMentor} without a PSM
+            <><b>“{preview.tab}” can be imported.</b> {preview.rows} rows · would add <b>{preview.toAdd}</b> new candidate(s) · {preview.alreadyPresent} already in the portal · {preview.noMentor} without a PSM (added as unassigned)
               {Object.keys(preview.perMentor).length > 0 && <div>Per PSM: {Object.entries(preview.perMentor).map(([k, v]) => `${k} ${v}`).join(', ')}</div>}
-              {(preview.invalid > 0 || preview.conflicts > 0) && <div>{preview.invalid} row(s) with a missing/invalid mobile, {preview.conflicts} with conflicting PSMs — skipped.</div>}</>
+              {preview.noMobile > 0 && <div>{preview.noMobile} without a mobile number — added anyway; fill the number in later.</div>}
+              {(preview.invalid > 0 || preview.conflicts > 0) && <div>{preview.invalid} row(s) with no usable name or number, {preview.conflicts} with conflicting PSMs — skipped.</div>}</>
           ) : <><b>“{preview.tab}” looks right.</b> {preview.summary}</>}
           {preview.unknownMentors?.length > 0 && <div style={{ color: 'var(--bad-ink)' }}>Not users yet: {preview.unknownMentors.join(', ')} — add them in Users &amp; access with exactly that name.</div>}
           {preview.warnings?.length > 0 && <div className="small">{preview.warnings.join(' · ')}</div>}
@@ -407,6 +415,7 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
           {s.task_last_error && <><span className="muted">Task sheet problem</span><span style={{ color: 'var(--bad)' }}>{s.task_last_error}</span></>}</div>
       </div>
       <GoogleAccountPanel info={s} onChange={setS} />
+      <PrepPromptPanel />
       <div className="panel pad" style={{ marginTop: 16 }}>
         <h2>Sheets</h2>
         <form className="form-grid" onSubmit={save}>
@@ -448,7 +457,9 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
             <span className="muted">PSM filled in</span><span>{result.filled}</span>
             <span className="muted">Assessment details refreshed</span><span>{result.detailsUpdated ?? 0} candidate(s)</span>
             <span className="muted">Already in the portal</span><span>{result.alreadyPresent}</span>
-            <span className="muted">No mentor in the sheet</span><span>{result.noMentor}</span>
+            <span className="muted">No mentor in the sheet</span><span>{result.noMentor}{result.noMentor > 0 && ' — unassigned ones are in Candidates → Unassigned'}</span>
+            {result.mobilesAdded > 0 && <><span className="muted">Mobile numbers filled in</span><span>{result.mobilesAdded}</span></>}
+            {result.noMobile?.length > 0 && <><span className="muted">Added without a mobile</span><span><ul className="issues">{result.noMobile.map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></span></>}
             <span className="muted">Per mentor</span><span>{Object.entries(result.perMentor).map(([k, v]) => `${k} ${v}`).join(', ') || '—'}</span>
             {result.unknownMentors.length > 0 && <><span className="muted">Mentors not yet users</span><span style={{ color: 'var(--bad)' }}>{result.unknownMentors.join(', ')} — add them in Users, then import again</span></>}
             {result.conflicts.length > 0 && <><span className="muted">Conflicts (not changed)</span><span><ul className="issues">{result.conflicts.map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></span></>}

@@ -1,7 +1,7 @@
 'use client';
 /** Which assigned candidates applied to which companies: "5 of 14 December companies". */
 import { useEffect, useMemo, useState } from 'react';
-import { api } from '@/lib/client';
+import { api, showMobile } from '@/lib/client';
 import { Empty, Person, useToast } from './ui';
 
 interface App { company: string; role: string; appliedAt: string; stage: string; notShortlisted: boolean }
@@ -59,7 +59,7 @@ export function ApplicationsPage({ scopeAs, openHistory, stamp }: { scopeAs: str
           <thead><tr><th>Candidate</th><th>Applied</th><th>{name} companies</th></tr></thead>
           <tbody>{shown.map((c) => (
             <tr key={c.mobile} className="click" onClick={() => openHistory(c.mobile)}>
-              <td><Person name={c.name} sub={[c.mobile, c.psm].filter(Boolean).join(' · ')} /></td>
+              <td><Person name={c.name} sub={[showMobile(c.mobile), c.psm || 'Unassigned'].filter(Boolean).join(' · ')} /></td>
               <td className="tnum"><b>{c.applications.length}</b> <span className="muted">of {res.total}</span></td>
               <td>{c.applications.length ? (
                 <div className="tags">{c.applications.map((a, i) => (

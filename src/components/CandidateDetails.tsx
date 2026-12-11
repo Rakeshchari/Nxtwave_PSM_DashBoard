@@ -1,7 +1,7 @@
 'use client';
 /** A pool candidate's assessment details (from the assignment sheet) + free-text tags the owning mentor edits. */
 import { useEffect, useState } from 'react';
-import { api, fmtDateTime } from '@/lib/client';
+import { api, fmtDateTime, showMobile } from '@/lib/client';
 import { Empty, Modal, Pill, useToast } from './ui';
 
 const isUrl = (s?: string) => /^https?:\/\//i.test(s || '');
@@ -63,7 +63,7 @@ export function CandidateInfo({ source, knownTags = [], onTags, compact, onMissi
         <div className="task-head">
           <div>
             <h2 style={{ margin: 0 }}>{c.name}</h2>
-            <div className="muted small">{[c.mobile, c.email, c.psmName && `PSM ${c.psmName}`, d.yog && `YOG ${d.yog}`, d.uid && `UID ${d.uid}`].filter(Boolean).join(' · ')}</div>
+            <div className="muted small">{[showMobile(c.mobile), c.email, c.psmName && `PSM ${c.psmName}`, d.yog && `YOG ${d.yog}`, d.uid && `UID ${d.uid}`].filter(Boolean).join(' · ')}</div>
           </div>
           {d.oldAssessment ? <Pill label={d.oldAssessment} kind="InProgress" /> : null}
         </div>

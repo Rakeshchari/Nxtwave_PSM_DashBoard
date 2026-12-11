@@ -21,6 +21,7 @@ import { S, getSetting, setSetting } from './settings';
 import { previewMapping, runSync, syncPsmSheet } from './sync';
 import * as tasks from './tasks';
 import * as prep from './prep';
+import * as drill from './drilldowns';
 import * as dayplan from './dayplan';
 import * as crp from './crp';
 import { applicationsPage } from './applications';
@@ -127,6 +128,8 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     if (b === 'retry' && m === 'POST') return ok(await dayplan.retryDay(me));
     throw notFound();
   }
+  if (a === 'prepdocs' && b && c === 'googledoc' && m === 'POST') return ok(await drill.publishPrepDoc(me, decodeURIComponent(b)));
+  if (a === 'prepdocs' && m === 'GET') return ok(b ? await drill.getPrepDoc(decodeURIComponent(b)) : await drill.listPrepDocs());
   if (a === 'prep') {
     if (!b && m === 'GET') return ok(await prep.listPrep(me, { viewAs: req.query.get('viewAs') }));
     const key = decodeURIComponent(b ?? '');
@@ -134,6 +137,8 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     if (!c && m === 'GET') return ok(await prep.getPrep(me, key));
     if (c === 'submit' && m === 'POST') return ok(await prep.submitPrep(me, key, body && typeof body === 'object' ? body : {}));
     if (c === 'retry' && m === 'POST') return ok(await prep.retryPrepWrite(me, key));
+    if (c === 'drilldowns' && m === 'GET') return ok(await drill.drillOptions(me, key));
+    if (c === 'generate' && m === 'POST') return ok(await drill.generatePrepDoc(me, key, body));
     throw notFound();
   }
 
@@ -142,6 +147,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     const key = decodeURIComponent(b ?? '');
     if (!key || key.length > 200) throw badRequest('Invalid task.');
     if (!c && m === 'GET') return ok(await tasks.getTask(me, key));
+    if (c === 'applicants' && m === 'GET') return ok(await tasks.taskApplicants(me, key));
     if (c === 'submit' && m === 'POST') return ok(await tasks.submitTask(me, key, body));
     if (c === 'retry' && m === 'POST') return ok(await tasks.retryWrite(me, key));
     if (c === 'subsheet' && m === 'POST') return ok(await tasks.createSubsheet(me, key));
@@ -192,6 +198,10 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
       if (!c && m === 'POST') return ok(await admin.addCompany(me, body));
       if (c && d === 'preview' && m === 'GET') return ok({ preview: await previewMapping(c) });
       if (c && !d && m === 'PATCH') return ok(await admin.updateCompany(me, c, body));
+    }
+    if (b === 'prep-prompt') {
+      if (m === 'GET') return ok(await drill.getPrompt());
+      if (m === 'PUT') return ok(await drill.savePrompt(me, body.prompt));
     }
     if (b === 'company-watch' && m === 'GET') return ok(await admin.companyWatch(me));
     if (b === 'sync' && m === 'POST') {

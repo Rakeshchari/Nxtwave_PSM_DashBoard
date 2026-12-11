@@ -1,6 +1,6 @@
 'use client';
 import { createContext, useContext, useMemo, useState } from 'react';
-import { ago, fmtDate, fmtDateTime, parseIst } from '@/lib/client';
+import { ago, fmtDate, fmtDateTime, parseIst, showMobile } from '@/lib/client';
 import { DailyBars, Funnel, Ring, StackBar, type Part } from './charts';
 import { Icon } from './icons';
 import { Avatar, CountUp, Empty, Person, Pill, Transition, colorFor, initials, outcomeOf } from './ui';
@@ -172,7 +172,7 @@ export function FeedItem({ n, openHistory, allScope, markRead }: { n: any; openH
             <button className="link" style={{ color: 'var(--text)' }} onClick={() => n.prepKey && openPrep(n.prepKey)}>{n.candidate || 'Candidate'}</button>
             <span className="muted" style={{ fontWeight: 500 }}> · {n.company} · interview prep</span>
           </div>
-          <div className="line2">{n.mobile ? `${n.mobile} · ` : ''}{n.stage || 'Interview'}{n.next ? <> · <b style={{ fontWeight: 600, color: 'var(--text)' }}>status: {n.next}</b></> : null}</div>
+          <div className="line2">{n.mobile ? `${showMobile(n.mobile)} · ` : ''}{n.stage || 'Interview'}{n.next ? <> · <b style={{ fontWeight: 600, color: 'var(--text)' }}>status: {n.next}</b></> : null}</div>
           <div className="meta">{String(n.message || '').replace(/^Prep request: [^·]*· [^—·]*(— )?/, '')}</div>
           <div className="meta">{[allScope ? `PSM: ${n.psm}` : '', fmtDateTime(n.createdAt)].filter(Boolean).join(' · ')}</div>
           {n.prepKey && <div className="action"><button className="link small" onClick={() => openPrep(n.prepKey)}>Open prep — interview details, update the sheet</button></div>}
@@ -196,6 +196,24 @@ export function FeedItem({ n, openHistory, allScope, markRead }: { n: any; openH
           <div className="line2">{n.role || 'Tech stack not given'}{n.next ? <> · <b style={{ fontWeight: 600, color: 'var(--text)' }}>deadline {n.next}</b></> : null}</div>
           <div className="meta">{[allScope ? `PSM: ${n.psm}` : '', fmtDateTime(n.createdAt)].filter(Boolean).join(' · ')}</div>
           {n.taskKey && <div className="action"><button className="link small" onClick={() => openTask(n.taskKey)}>Open task — HubSpot, internal sheet, JD, remarks</button></div>}
+        </div>
+        <div className="when">
+          <span title={fmtDateTime(n.createdAt)}>{ago(n.createdAt)}</span>
+          {!n.read && <button className="btn ghost sm" onClick={() => markRead([n.id])}>Mark read</button>}
+        </div>
+      </div>
+    );
+  }
+  if (n.type === 'PC_STAGE') {
+    const o = outcomeOf(n.next);
+    const [ico, cls] = o === 'Selected' ? ['check', 'tone-good'] : o === 'Rejected' ? ['x', 'tone-bad'] : o === 'OnHold' ? ['clock', 'tone-warn'] : ['refresh', 'tone-neutral'];
+    return (
+      <div className={'feed-item ' + cls + (n.read ? '' : ' unread')}>
+        <div className="ico"><Icon name={ico} size={17} /></div>
+        <div className="what">
+          <div className="line1"><b>{n.candidate}</b><span className="muted" style={{ fontWeight: 500 }}> · {n.company} · your PC’s company</span></div>
+          <div className="line2"><b style={{ fontWeight: 600, color: 'var(--text)' }}>{n.stage}</b>&nbsp; <Transition prev={n.prev} next={n.next} /></div>
+          <div className="meta">{[showMobile(n.mobile), n.role, allScope ? `PSM: ${n.psm}` : '', fmtDateTime(n.createdAt)].filter(Boolean).join(' · ')}</div>
         </div>
         <div className="when">
           <span title={fmtDateTime(n.createdAt)}>{ago(n.createdAt)}</span>

@@ -258,6 +258,7 @@ function TaskModal({ taskKey, onClose, onSaved }: { taskKey: string; onClose: ()
           )}
         </form>
       </div>
+      <Applicants taskKey={t.key} />
       {res.audit.length > 0 && (
         <details className="small mt"><summary>History ({res.audit.length})</summary>
           <ul className="task-audit">{res.audit.map((a: any, i: number) => (
@@ -268,5 +269,36 @@ function TaskModal({ taskKey, onClose, onSaved }: { taskKey: string; onClose: ()
         </details>
       )}
     </Modal>
+  );
+}
+
+/** Who applied, from the internal sheet's Applied Users / Launchpad tabs. */
+function Applicants({ taskKey }: { taskKey: string }) {
+  const [res, setRes] = useState<any>(null);
+  useEffect(() => {
+    setRes(null);
+    api('GET', `tasks/${encodeURIComponent(taskKey)}/applicants`).then(setRes).catch((e) => setRes({ mix: null, error: e.message }));
+  }, [taskKey]);
+  const m = res?.mix;
+  return (
+    <div className="mix mt">
+      <h4>Applicants in the internal sheet</h4>
+      {!res ? <div className="small muted">Counting…</div> : !m ? <div className="small muted">{res.error}</div> : (
+        <>
+          <div className="mix-row">
+            {([['Edge', m.edge], ['Academy', m.academy], ['External', m.external], ['Total', m.total]] as const).map(([k, n]) => (
+              <div key={k} className="mix-box"><span className="small muted">{k}</span><b className="tnum">{n}</b></div>))}
+          </div>
+          <div className="small muted">
+            From {m.tabs.join(' and ')}, each person once · counted {fmtDateTime(res.checkedAt)}
+            {m.unknown > 0 && <> · {m.unknown} with no product filled in</>}
+          </div>
+          {m.externalProducts.length > 0 && (
+            <details className="small"><summary>What is counted as external</summary>
+              {m.externalProducts.map(([p, n]: [string, number]) => <div key={p}>{p}: {n}</div>)}</details>
+          )}
+        </>
+      )}
+    </div>
   );
 }

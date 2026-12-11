@@ -225,7 +225,7 @@ test('admin imports the mentor-wise assignment sheet: new mobiles added, owned o
     ['u3', 'Unknown Mentor Kid', '', '9000066663', 'Zed'], ['u4', 'No Mentor', '', '9000066664', '']] }]);
   await expectOk(w.api('admin@example.com', 'PUT', 'admin/settings', { assignmentSheet: `https://docs.google.com/spreadsheets/d/${AS}/edit` }));
   const r = await expectOk(w.api('admin@example.com', 'POST', 'admin/import/assignments', {}));
-  assert.deepEqual([r.added, r.noMentor, r.unknownMentors], [2, 1, ['Zed']]);
+  assert.deepEqual([r.added, r.unassigned, r.noMentor, r.unknownMentors], [3, 2, 1, ['Zed']]);
   assert.match(r.conflicts[0], /9876500001 \(Rakesh\): Student_Master says PSM 1, assignment sheet says PSM 3/);
   const rows = await w.sql(`select name, psm_email, external_id from psm_tracker.candidates where mobile in ('9000066661', '9000066663', '9876500001') order by name`);
   assert.deepEqual(rows, [{ name: 'Fresh One', psm_email: 'psm2@example.com', external_id: 'u1' },

@@ -5,10 +5,12 @@
  *  - The admin approves in a Google pop-up (authorization-code flow, redirect "postmessage"); the server swaps
  *    the code for a refresh token using GOOGLE_CLIENT_SECRET. No password is ever seen or stored.
  *  - The refresh token is stored encrypted (AES-256-GCM, key derived from SESSION_SECRET) in the settings table.
- *  - Scope: spreadsheets (+ openid email to know whose account it is). The code only ever writes the
- *    4 PSM cells of the task sheet (src/server/tasks.ts); it reads that sheet to find the row by Job ID.
+ *  - Scopes: spreadsheets, documents.readonly (drill-down Docs; never written), drive.file (only files the
+ *    portal itself creates: the prep documents) and openid email to know whose account it is.
+ *    In sheets, only the cells a PSM submits are written.
  */
 import crypto from 'node:crypto';
+import { Readable } from 'node:stream';
 import { formatTimestamp, type Values } from '@/core';
 import { env } from './env';
 import { badRequest } from './errors';
@@ -17,9 +19,9 @@ import { SheetAccessError, columnLetter, type CellWrite, type Tab } from './shee
 
 export interface TypedWrite { row: number; col: number; kind: 'text' | 'date' | 'time'; value: string | number; pattern?: string }
 
-export const WRITER_SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/spreadsheets'];
+export const WRITER_SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/documents.readonly', 'https://www.googleapis.com/auth/drive.file'];
 
-interface Stored { email: string; refreshToken: string; connectedAt: string; connectedBy: string }
+interface Stored { email: string; refreshToken: string; connectedAt: string; connectedBy: string; docs?: boolean; drive?: boolean }
 
 function key() { return crypto.createHash('sha256').update('google-writer|' + env.sessionSecret).digest(); }
 function encrypt(text: string) {
@@ -41,9 +43,9 @@ async function load(): Promise<Stored | null> {
   try { return JSON.parse(decrypt(blob)); } catch { return null; } // SESSION_SECRET changed → reconnect
 }
 
-export async function writerAccount(): Promise<{ connected: boolean; email: string; connectedAt: string; connectedBy: string; available: boolean }> {
+export async function writerAccount(): Promise<{ connected: boolean; email: string; connectedAt: string; connectedBy: string; available: boolean; docs: boolean; drive: boolean }> {
   const s = await load();
-  return { connected: !!s, email: s?.email ?? '', connectedAt: s?.connectedAt ?? '', connectedBy: s?.connectedBy ?? '', available: !!(env.googleClientId && env.googleClientSecret) };
+  return { connected: !!s, email: s?.email ?? '', connectedAt: s?.connectedAt ?? '', connectedBy: s?.connectedBy ?? '', available: !!(env.googleClientId && env.googleClientSecret), docs: !!s?.docs, drive: !!s?.drive };
 }
 
 async function oauthClient() {
@@ -64,7 +66,7 @@ export async function connectWriter(code: string, by: string) {
   }
   const ticket = await client.verifyIdToken({ idToken: tokens.id_token, audience: env.googleClientId });
   const email = String(ticket.getPayload()?.email ?? '').toLowerCase();
-  const stored: Stored = { email, refreshToken: tokens.refresh_token, connectedAt: formatTimestamp(), connectedBy: by };
+  const stored: Stored = { email, refreshToken: tokens.refresh_token, connectedAt: formatTimestamp(), connectedBy: by, docs: String(tokens.scope ?? '').includes('auth/documents'), drive: String(tokens.scope ?? '').includes('auth/drive.file') };
   await setSetting(S.GOOGLE_WRITER, encrypt(JSON.stringify(stored)));
   return writerAccount();
 }
@@ -145,6 +147,46 @@ export class AccountSheetWriter {
     if (have >= rows) return;
     await this.call(id, 'write to', () => s.spreadsheets.batchUpdate({ spreadsheetId: id, requestBody: { requests: [{ appendDimension: { sheetId: p.sheetId, dimension: 'ROWS', length: rows - have + 20 } }] } }));
   }
+  /** A Google Doc with all its tabs as plain text (read only). */
+  async document(id: string): Promise<{ title: string; tabs: { id: string; title: string; text: string }[] }> {
+    const { google, client } = await oauthClient();
+    client.setCredentials({ refresh_token: this.refreshToken });
+    let data: any;
+    try {
+      ({ data } = await (google.docs({ version: 'v1', auth: client }).documents as any).get({ documentId: id, includeTabsContent: true }));
+    } catch (e: any) {
+      const code = Number(e?.code ?? e?.response?.status);
+      const msg = String(e?.response?.data?.error?.message ?? e?.response?.data?.error_description ?? e?.message ?? e);
+      if (/insufficient.*scope|SCOPE_INSUFFICIENT|invalid_grant|expired or revoked/i.test(msg)) throw new SheetAccessError(`Connect ${this.accountEmail} again (Admin → Settings & imports → Switch account) and allow Google Docs.`);
+      if (/has not been used|is disabled|SERVICE_DISABLED/i.test(msg)) throw new SheetAccessError('Turn on the Google Docs API in the Google Cloud project of the sign-in client, then try again.');
+      if (code === 403 || code === 404) throw new SheetAccessError(`${this.accountEmail} cannot open a drill-down document of this company. Share it with that account.`);
+      throw new SheetAccessError(`Google Docs could not be read: ${msg}`);
+    }
+    return { title: String(data.title ?? 'Drill-downs'), tabs: docTabs(data) };
+  }
+  /**
+   * Creates a new Google Doc from a Word file in this account's Drive and lets anyone with the link read it.
+   * If the organisation forbids public links, it is shared with the organisation instead.
+   */
+  async createSharedDoc(title: string, docx: Buffer): Promise<{ url: string; shared: 'anyone' | 'domain' | 'private' }> {
+    const { google, client } = await oauthClient();
+    client.setCredentials({ refresh_token: this.refreshToken });
+    const drive = google.drive({ version: 'v3', auth: client });
+    let file: any;
+    try {
+      ({ data: file } = await drive.files.create({ requestBody: { name: title, mimeType: 'application/vnd.google-apps.document' }, media: { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', body: Readable.from(docx) }, fields: 'id,webViewLink' }));
+    } catch (e: any) {
+      const msg = String(e?.response?.data?.error?.message ?? e?.response?.data?.error_description ?? e?.message ?? e);
+      if (/insufficient.*(scope|permission)|SCOPE_INSUFFICIENT|invalid_grant|expired or revoked/i.test(msg)) throw new SheetAccessError(`Connect ${this.accountEmail} again (Admin → Settings & imports → Switch account) and allow Google Drive.`);
+      if (/has not been used|is disabled|SERVICE_DISABLED/i.test(msg)) throw new SheetAccessError('Turn on the Google Drive API in the Google Cloud project of the sign-in client, then try again.');
+      throw new SheetAccessError(`The Google Doc could not be created: ${msg}`);
+    }
+    const url = String(file.webViewLink ?? `https://docs.google.com/document/d/${file.id}/edit`);
+    const share = (requestBody: Record<string, string>) => drive.permissions.create({ fileId: String(file.id), requestBody }).then(() => true, () => false);
+    if (await share({ type: 'anyone', role: 'reader' })) return { url, shared: 'anyone' };
+    if (await share({ type: 'domain', role: 'reader', domain: this.accountEmail.split('@')[1] })) return { url, shared: 'domain' };
+    return { url, shared: 'private' };
+  }
   async writeCells(id: string, tab: string, cells: CellWrite[]) {
     const s = await this.sheets();
     await this.call(id, 'write to', () => s.spreadsheets.values.batchUpdate({
@@ -152,6 +194,24 @@ export class AccountSheetWriter {
       requestBody: { valueInputOption: 'USER_ENTERED', data: cells.map((c) => ({ range: `${quoteTab(tab)}!${columnLetter(c.col)}${c.row}`, values: [[c.value]] })) },
     }));
   }
+}
+
+const blockText = (blocks: any[] = []): string => blocks.map((b) => {
+  if (b.paragraph) return (b.paragraph.bullet ? '- ' : '') + (b.paragraph.elements ?? []).map((e: any) => e.textRun?.content ?? '').join('');
+  if (b.table) return (b.table.tableRows ?? []).map((r: any) => (r.tableCells ?? []).map((c: any) => blockText(c.content).trim()).join(' | ')).join('\n') + '\n';
+  return '';
+}).join('');
+
+/** All tabs of a Docs API response, child tabs included, in the order the Doc shows them. */
+export function docTabs(data: any): { id: string; title: string; text: string }[] {
+  const out: { id: string; title: string; text: string }[] = [];
+  const walk = (tabs: any[] = [], parent = '') => tabs.forEach((t) => {
+    const title = String(t.tabProperties?.title ?? 'Tab');
+    out.push({ id: String(t.tabProperties?.tabId ?? out.length), title: parent ? `${parent} › ${title}` : title, text: blockText(t.documentTab?.body?.content) });
+    walk(t.childTabs, title);
+  });
+  walk(data?.tabs);
+  return out;
 }
 
 export async function accountWriter(): Promise<AccountSheetWriter | null> {

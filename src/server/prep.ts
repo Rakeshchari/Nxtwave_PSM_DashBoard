@@ -329,22 +329,22 @@ export const isOpen = (p: { prepGiven: string; interviewMs: number | null; basel
 
 export async function listPrep(caller: Caller, opts: { viewAs?: string | null; view?: string } = {}) {
   const scope = caller.role === 'ADMIN' ? (opts.viewAs ? opts.viewAs.toLowerCase() : null) : caller.email;
-  const r = await q(
-    `select * from psm_tracker.prep_rows where present = true ${scope === null ? `and assigned_emails <> ','` : `and assigned_emails like $1`} order by interview_ms desc nulls last, sheet_row desc limit 1500`,
-    scope === null ? [] : [`%,${scope},%`]);
-  const w = await prepWriter();
-  const { id, tab } = await drillTarget();
+  const [r, w, { id, tab }, who, lastRead, lastError] = await Promise.all([
+    q(`select * from psm_tracker.prep_rows where present = true ${scope === null ? `and assigned_emails <> ','` : `and assigned_emails like $1`} order by interview_ms desc nulls last, sheet_row desc limit 1500`,
+      scope === null ? [] : [`%,${scope},%`]),
+    prepWriter(), drillTarget(), userMatcher(), getSetting(S.DRILL_LAST_READ), getSetting(S.DRILL_LAST_ERROR),
+  ]);
   const rows = r.rows.map((t) => shape(t, !!w));
   const open = rows.filter((x) => isOpen(x));
   return {
     rows, scope, counts: { open: open.length, done: rows.filter((x) => cellText(x.prepGiven)).length, all: rows.length },
-    options: { prepGiven: PREP_GIVEN_OPTIONS, psmNames: (await userMatcher()).names },
+    options: { prepGiven: PREP_GIVEN_OPTIONS, psmNames: who.names },
     sheet: { configured: !!id, link: id ? `https://docs.google.com/spreadsheets/d/${id}/edit` : '', tab, canWrite: !!w, writeAccount: w?.accountEmail ?? '',
-      lastRead: await getSetting(S.DRILL_LAST_READ), lastError: await getSetting(S.DRILL_LAST_ERROR) },
+      lastRead, lastError },
   };
 }
 
-async function loadRow(caller: Caller, key: string) {
+export async function loadRow(caller: Caller, key: string) {
   const t = (await q(`select * from psm_tracker.prep_rows where row_key = $1`, [key])).rows[0];
   const scope = ACCESS(caller);
   // Another PSM's row looks exactly like a missing one.

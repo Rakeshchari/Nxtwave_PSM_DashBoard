@@ -23,6 +23,12 @@ export const env = {
   get googleClientSecret() { return read('GOOGLE_CLIENT_SECRET'); },
   get googleConfigured() { return !!(read('GCP_SERVICE_ACCOUNT_CLIENT_EMAIL') && read('GCP_SERVICE_ACCOUNT_PRIVATE_KEY')); },
 
+  /** AI keys for generating prep documents (comma-separated for several): Gemini first, Mistral as backup. */
+  get geminiApiKey() { return read('GEMINI_API_KEY'); },
+  get geminiModel() { return read('GEMINI_MODEL') || 'gemini-flash-latest'; },
+  get mistralApiKey() { return read('MISTRAL_API_KEY'); },
+  get mistralModel() { return read('MISTRAL_MODEL') || 'mistral-large-latest'; },
+
   /** HMAC key for session cookies (32+ random characters). */
   get sessionSecret() {
     const s = read('SESSION_SECRET');

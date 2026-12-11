@@ -26,7 +26,7 @@ const MENTOR_HEADERS = ['mentor', 'mentorname', 'psm', 'psmname', 'assignedpsm',
 const put = <T extends object>(o: T, k: keyof T, v: string) => { if (v) (o as any)[k] = v; };
 
 /** values = the whole tab; hr = index of the header row; onlyMentor = keep only that mentor's rows (optional). */
-export function parseCandidateDetails(values: any[][], hr: number, onlyMentor = ''): Map<string, ParsedDetails> {
+export function parseCandidateDetails(values: any[][], hr: number, onlyMentor = '', rowKeys: Record<number, string> = {}): Map<string, ParsedDetails> {
   const header = (values[hr] ?? []).map(norm);
   const first = (pred: (h: string) => boolean) => header.findIndex(pred);
   const mobileNames = ((CONFIG.DEFAULT_ALIASES as [string, string[]][]).find((p) => p[0] === 'Mobile_Number')?.[1] ?? []).map(norm);
@@ -77,7 +77,7 @@ export function parseCandidateDetails(values: any[][], hr: number, onlyMentor = 
   const out = new Map<string, ParsedDetails>();
   for (let r = hr + 1; r < values.length; r++) {
     const row = values[r] ?? [];
-    const mobile = normalizeMobile(row[C.mobile]).value;
+    const mobile = rowKeys[r] || normalizeMobile(row[C.mobile]).value;
     if (!mobile || out.has(mobile)) continue;
     if (only && norm(row[C.mentor]) !== only) continue;
     const get = (i: number) => (i >= 0 ? cellText(row[i]).slice(0, 500) : '');

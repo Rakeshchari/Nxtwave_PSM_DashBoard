@@ -5,6 +5,7 @@
 import {
   buildCandidateHistory, buildDashboardData, dashboardScope, formatTimestamp, normalizeMobile, type Caller, type Row,
 } from '@/core';
+import { isNoMobile } from '@/core';
 import { q } from './db';
 import { badRequest } from './errors';
 import { ACTIVITY, COMPANY, RULE, SNAPSHOT, SYNC_RUN, fromDb, notificationFromDb, studentFromDb } from './mappers';
@@ -22,34 +23,48 @@ async function users() {
 
 async function students(scope: string | null) {
   const r = await q(
-    `select c.*, u.name as psm_name from psm_tracker.candidates c left join psm_tracker.users u on u.email = c.psm_email
+    `select c.id, c.code, c.name, c.mobile, c.email, c.psm_email, c.active, u.name as psm_name from psm_tracker.candidates c left join psm_tracker.users u on u.email = c.psm_email
       where c.active = true ${scope === null ? '' : 'and c.psm_email = $1'} order by c.id`, scope === null ? [] : [scope]);
   return r.rows.map((c, i) => ({ ...studentFromDb(c), _row: i + 2 }));
 }
 
+/** Every company column the dashboard uses. The long setup notes are left in the database (only failures are shown). */
+const COMPANIES = `select ${COMPANY.map(([, col]) => col).filter((col) => col !== 'notes' && col !== 'auto_setup').join(', ')},
+  case when auto_setup like 'FAILED%' then auto_setup else '' end as auto_setup from psm_tracker.companies order by id`;
+
 export async function getDashboard(caller: Caller, viewAs?: string | null) {
   const scope = dashboardScope(caller, caller.role === 'ADMIN' ? viewAs : null);
-  const stu = await students(scope);
-  const snaps = scope === null
-    ? await q(`select * from psm_tracker.snapshots`)
-    : await q(`select s.* from psm_tracker.snapshots s join psm_tracker.candidates c on c.mobile = s.mobile
-                where c.active = true and c.psm_email = $1`, [scope]);
-  const notes = scope === null
-    ? await q(`select * from psm_tracker.notifications order by created_at desc, id desc limit 500`)
-    : await q(`select * from psm_tracker.notifications where psm_email = $1 order by created_at desc, id desc limit 500`, [scope]);
-  const unreadAll = scope === null
-    ? await q(`select count(*)::int as n from psm_tracker.notifications where read_at = ''`)
-    : await q(`select count(*)::int as n from psm_tracker.notifications where psm_email = $1 and read_at = ''`, [scope]);
   const isAdmin = caller.role === 'ADMIN';
-  const companies = (await q(`select * from psm_tracker.companies order by id`)).rows.map((c) => fromDb(COMPANY, c));
-  const sync = isAdmin
-    ? (await q(`select * from psm_tracker.sync_runs order by id desc limit 500`)).rows.reverse().map((s) => fromDb(SYNC_RUN, s))
-    : [];
+  const { taskSummary } = await import('./tasks');
+  const { prepSummary } = await import('./prep');
+  // all at once: one after another, every query adds its own trip to the database
+  const [stu, snaps, notes, unreadAll, companyRows, syncRows, userRows, ruleRows, tasks, prep, lastSyncAt] = await Promise.all([
+    students(scope),
+    scope === null
+      ? q(`select * from psm_tracker.snapshots`)
+      : q(`select s.* from psm_tracker.snapshots s join psm_tracker.candidates c on c.mobile = s.mobile
+            where c.active = true and c.psm_email = $1`, [scope]),
+    scope === null
+      ? q(`select * from psm_tracker.notifications order by created_at desc, id desc limit 500`)
+      : q(`select * from psm_tracker.notifications where psm_email = $1 order by created_at desc, id desc limit 500`, [scope]),
+    scope === null
+      ? q(`select count(*)::int as n from psm_tracker.notifications where read_at = ''`)
+      : q(`select count(*)::int as n from psm_tracker.notifications where psm_email = $1 and read_at = ''`, [scope]),
+    q(COMPANIES),
+    isAdmin ? q(`select * from psm_tracker.sync_runs order by id desc limit 500`) : null,
+    users(),
+    rules(),
+    taskSummary(scope),
+    prepSummary(scope),
+    getSetting(S.LAST_POLL_AT),
+  ]);
+  const companies = companyRows.rows.map((c) => fromDb(COMPANY, c));
+  const sync = syncRows ? syncRows.rows.reverse().map((s) => fromDb(SYNC_RUN, s)) : [];
   const t = {
     students: stu,
     snapshot: snaps.rows.map((s) => fromDb(SNAPSHOT, s)),
     notifications: notes.rows.map((n, i) => ({ ...notificationFromDb(n), _row: 100000 - i })),
-    unmapped: [], sync, companies, users: await users(), rules: await rules(),
+    unmapped: [], sync, companies, users: userRows, rules: ruleRows,
   };
   const data = buildDashboardData(t, caller, { viewAs: scope });
   data.unreadCount = unreadAll.rows[0].n;
@@ -59,19 +74,22 @@ export async function getDashboard(caller: Caller, viewAs?: string | null) {
   // Phase 3: interview-prep notifications open the prep row (event id PREP:<row key>@<born>:<email>).
   const prepOf = new Map(notes.rows.filter((n) => n.type === 'PREP_ASSIGNED').map((n) => [n.id, String(n.event_id).replace(/^PREP:/, '').replace(/:[^:]*$/, '').replace(/@\d*$/, '')]));
   for (const n of data.notifications) if (prepOf.has(n.id)) n.prepKey = prepOf.get(n.id);
-  const { taskSummary } = await import('./tasks');
-  data.tasks = await taskSummary(scope);
-  data.prep = await (await import('./prep')).prepSummary(scope);
-  data.lastSyncAt = await getSetting(S.LAST_POLL_AT);
+  data.tasks = tasks;
+  data.prep = prep;
+  data.lastSyncAt = lastSyncAt;
   if (isAdmin) {
-    const un = await q(`select count(*)::int as n from psm_tracker.candidates where active = true and psm_email is null`);
+    const [un, taskIssues, imported] = await Promise.all([
+      q(`select count(*)::int as n from psm_tracker.candidates where active = true and psm_email is null`),
+      q(`select company_name, job_id, assigned_psm from psm_tracker.tasks where present = true and not ignored and psm_email is null and assigned_psm <> '' order by company_name`),
+      q(`select id from psm_tracker.companies where created_by = 'main-sheet-import'`),
+    ]);
     data.admin.unassigned = un.rows[0].n;
+    // Unassigned candidates are summed up in that one line, not listed one by one.
+    if (Array.isArray(data.admin.dataIssues)) data.admin.dataIssues = data.admin.dataIssues.filter((m: string) => !/: no Assigned_PSM$/.test(m));
     // Companies that could not be set up (e.g. sheet not shared) — never synced, so not in syncHealth.
-    data.admin.taskIssues = (await q(
-      `select company_name, job_id, assigned_psm from psm_tracker.tasks where present = true and not ignored and psm_email is null and assigned_psm <> '' order by company_name`)).rows
-      .map((r) => ({ company: r.company_name || r.job_id, psm: r.assigned_psm }));
+    data.admin.taskIssues = taskIssues.rows.map((r) => ({ company: r.company_name || r.job_id, psm: r.assigned_psm }));
     // Companies once imported from the internal sheet are paused (only Company Sheet Links are watched): not "attention".
-    const legacy = new Set((await q(`select id from psm_tracker.companies where created_by = 'main-sheet-import'`)).rows.map((r) => r.id));
+    const legacy = new Set(imported.rows.map((r) => r.id));
     if (Array.isArray(data.admin.syncHealth)) data.admin.syncHealth = data.admin.syncHealth.filter((h: any) => !legacy.has(h.companyId));
     data.admin.setupFailures = companies
       .filter((c) => !legacy.has(c.Company_ID) && /^FAILED/i.test(String(c.Auto_Setup ?? '')))
@@ -96,7 +114,7 @@ export async function getUpdates(caller: Caller, since: string, viewAs?: string 
 }
 
 export async function getHistory(caller: Caller, mobileInput: string) {
-  const mobile = normalizeMobile(mobileInput).value;
+  const mobile = isNoMobile(mobileInput) ? mobileInput : normalizeMobile(mobileInput).value;
   if (!mobile) throw badRequest('Invalid mobile number.');
   const stu = await q(
     `select c.*, u.name as psm_name from psm_tracker.candidates c left join psm_tracker.users u on u.email = c.psm_email

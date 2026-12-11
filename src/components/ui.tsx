@@ -8,7 +8,14 @@ export function Pill({ label, kind }: { label?: string; kind?: string }) {
   return <span className={'pill ' + String(kind ?? label).replace(/\s+/g, '')}>{label}</span>;
 }
 
-export function Modal({ onClose, children, narrow }: { onClose: () => void; children: ReactNode; narrow?: boolean }) {
+export function Modal({ onClose, children, narrow, wide }: { onClose: () => void; children: ReactNode; narrow?: boolean; wide?: boolean }) {
+  // the page behind stays still, so there is only one scrollbar
+  useEffect(() => {
+    const root = document.documentElement;
+    const before = root.style.overflow;
+    root.style.overflow = 'hidden';
+    return () => { root.style.overflow = before; };
+  }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', k);
@@ -17,7 +24,7 @@ export function Modal({ onClose, children, narrow }: { onClose: () => void; chil
   // Rendered on <body> so the page's entrance animation can never confine the full-screen overlay to a strip of the page.
   const view = (
     <div className="modal" role="dialog" aria-modal="true" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={'modal-box' + (narrow ? ' narrow' : '')}>
+      <div className={'modal-box' + (narrow ? ' narrow' : '') + (wide ? ' wide' : '')}>
         <button className="modal-close" aria-label="Close" onClick={onClose}>×</button>
         {children}
       </div>

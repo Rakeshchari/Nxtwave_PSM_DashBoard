@@ -66,7 +66,7 @@ test('import loads details and seeds tags; the mentor edits tags; a re-import re
   await w.sql(`insert into psm_tracker.settings (key, value) values ('assignment_sheet_id', $1), ('assignment_sheet_tab', '> 8LPA Assessed Pool')`, [SHEET_ID]);
   const imp = await w.api('admin@example.com', 'POST', 'admin/import/assignments', {});
   assert.equal(imp.status, 200, JSON.stringify(imp.body));
-  assert.equal((imp.body as any).detailsUpdated, 2, "Chitra has no mentor, so she is not in the portal");
+  assert.equal((imp.body as any).detailsUpdated, 3, "Chitra has no mentor: imported unassigned, details included");
 
   const pool = await w.api('psm1@example.com', 'GET', 'pool');
   const asha = (pool.body as any).candidates.find((c: any) => c.name === 'Asha');

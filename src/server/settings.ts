@@ -34,6 +34,8 @@ export const S = {
   COMPANY_TABS_AT: 'company_tabs_at',
   DAYPLAN_SHEET_ID: 'dayplan_sheet_id',
   DAYPLAN_TAB: 'dayplan_tab',
+  PREP_PROMPT: 'prep_prompt',
+  PREP_PROMPT_AT: 'prep_prompt_at',
 } as const;
 
 export async function getSetting(key: string, db: Q = { query: q } as Q): Promise<string> {
