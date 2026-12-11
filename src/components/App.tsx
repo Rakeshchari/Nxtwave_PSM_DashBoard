@@ -5,7 +5,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ago, api, parseIst } from '@/lib/client';
-import { AuditLog, CompaniesAdmin, SettingsAdmin, Users } from './Admin';
+import { AuditLog, CompaniesAdmin, Users } from './Admin';
+import { SettingsAdmin } from './Settings';
 import { HistoryModal } from './History';
 import { Pool } from './Pool';
 import { Icon } from './icons';

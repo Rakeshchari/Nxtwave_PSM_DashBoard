@@ -2,7 +2,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, fmtDateTime } from '@/lib/client';
 import { Empty, Modal, Pill, useToast } from './ui';
-import { PrepPromptPanel } from './PrepDocs';
 
 // ====================================================================== Users
 export function Users({ me }: { me: { email: string } }) {
@@ -246,7 +245,7 @@ export function CompaniesAdmin({ onChanged }: { onChanged: () => void }) {
 }
 
 // ====================================================================== Google account for sheet updates
-function loadGsi(): Promise<any> {
+export function loadGsi(): Promise<any> {
   const w = window as any;
   if (w.google?.accounts?.oauth2) return Promise.resolve(w.google);
   return new Promise((resolve, reject) => {
@@ -257,60 +256,9 @@ function loadGsi(): Promise<any> {
   });
 }
 
-function GoogleAccountPanel({ info, onChange }: { info: any; onChange: (s: any) => void }) {
-  const toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const ga = info.googleAccount ?? {};
-  async function connect() {
-    setBusy(true);
-    try {
-      const cfg = await api('GET', 'auth/config');
-      const google = await loadGsi();
-      const code: string = await new Promise((resolve, reject) => {
-        google.accounts.oauth2.initCodeClient({
-          client_id: cfg.googleClientId, ux_mode: 'popup', select_account: true,
-          scope: 'openid email https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/documents.readonly https://www.googleapis.com/auth/drive.file',
-          callback: (r: any) => (r.code ? resolve(r.code) : reject(new Error(r.error_description || r.error || 'Cancelled'))),
-          error_callback: (e: any) => reject(new Error(e?.message || e?.type || 'Cancelled')),
-        }).requestCode();
-      });
-      const r = await api('POST', 'admin/google-account', { code });
-      toast(`Connected ${r.email} — PSM updates are now written to the task sheet`);
-      onChange(await api('GET', 'admin/settings'));
-    } catch (e: any) { toast(e.message, true); }
-    setBusy(false);
-  }
-  async function disconnect() {
-    if (!confirm(`Disconnect ${ga.email}? PSM updates will be saved and wait until an account is connected again.`)) return;
-    try { await api('DELETE', 'admin/google-account'); toast('Disconnected'); onChange(await api('GET', 'admin/settings')); } catch (e: any) { toast(e.message, true); }
-  }
-  return (
-    <div className="panel pad" style={{ marginTop: 16 }}>
-      <h2>Google account for sheet updates</h2>
-      <p className="small">When a PSM clicks <b>Update the sheet</b>, the portal writes Input, Output, Shortlisting Logic and Delivered date &amp; time into the PSM task sheet <b>as this account</b>. Use a company account that can edit the task sheet. Only those 4 cells are ever written; your password is never seen or stored.</p>
-      {ga.connected && !(ga.docs && ga.drive) && <div className="alert warn"><div><b>Google Docs and Drive are not both allowed yet.</b> Click <b>Switch account</b>, choose the same account and tick all the boxes. They are needed to read drill-downs and create prep documents.</div></div>}
-      {ga.connected ? (
-        <div className="toolbar">
-          <Pill label="Connected" kind="Active" /> <span><b>{ga.email}</b> <span className="small muted">· since {fmtDateTime(ga.connectedAt)} by {ga.connectedBy}</span></span>
-          <span className="spacer" />
-          <button className="btn ghost" disabled={busy} onClick={connect}>Switch account</button>
-          <button className="btn danger" onClick={disconnect}>Disconnect</button>
-        </div>
-      ) : ga.available ? (
-        <div className="toolbar">
-          <button className="btn" disabled={busy} onClick={connect}>{busy ? 'Waiting for Google…' : 'Connect Google account'}</button>
-          <span className="small muted">Google may show “Google hasn’t verified this app” — choose <b>Advanced → Go to PSM-Dashboard</b>, then tick all the boxes (Google Sheets, Docs and Drive).</span>
-        </div>
-      ) : (
-        <p className="small" style={{ color: 'var(--warn-ink)' }}>Not available: the server needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.</p>
-      )}
-    </div>
-  );
-}
-
 // ====================================================================== Sheet link + tab dropdown (all sheets)
 /** Paste link → "Load tabs" → pick a tab → a read-only check of that tab (nothing is saved until "Save"). */
-function SheetTabPicker({ kind, label, sheet, tab, onSheet, onTab, needs, lockSheet }: {
+export function SheetTabPicker({ kind, label, sheet, tab, onSheet, onTab, needs, lockSheet }: {
   kind: 'main' | 'task' | 'assignment' | 'drill'; label: string; sheet: string; tab: string; needs: string;
   onSheet: (v: string) => void; onTab: (v: string) => void; lockSheet?: boolean;
 }) {
@@ -368,106 +316,6 @@ function SheetTabPicker({ kind, label, sheet, tab, onSheet, onTab, needs, lockSh
         </div>
       ))}
     </div>
-  );
-}
-
-// ====================================================================== Settings & imports
-export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
-  const toast = useToast();
-  const [s, setS] = useState<any>(null);
-  const [form, setForm] = useState({ mainSpreadsheet: '', mainSheetName: '', assignmentSheet: '', assignmentTab: '', taskSheet: '', taskTab: '', companyFromMonth: 'Dec', drillTab: '', dayplanSheet: '', dayplanTab: '> 8' });
-  const [onlyMentor, setOnlyMentor] = useState('');
-  const [result, setResult] = useState<any>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    api('GET', 'admin/settings').then((r) => {
-      setS(r);
-      setForm({ mainSpreadsheet: r.main_spreadsheet_id, mainSheetName: r.main_sheet_name, assignmentSheet: r.assignment_sheet_id, assignmentTab: r.assignment_sheet_tab,
-        taskSheet: r.task_sheet_id, taskTab: r.task_sheet_tab, companyFromMonth: r.company_from_month || 'Dec', drillTab: r.drill_tab || 'Edge Team drill down', dayplanSheet: r.dayplan_sheet_id || '', dayplanTab: r.dayplan_tab || '> 8' });
-    }).catch((e) => toast(e.message, true));
-  }, [toast]);
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    try { setS(await api('PUT', 'admin/settings', form)); toast('Settings saved'); } catch (err: any) { toast(err.message, true); }
-  }
-  async function importAssignments() {
-    setBusy(true); setResult(null);
-    try { setResult(await api('POST', 'admin/import/assignments', { onlyMentor })); onChanged(); } catch (err: any) { toast(err.message, true); }
-    setBusy(false);
-  }
-  async function importMain() {
-    try { const r = await api('POST', 'admin/import/main'); toast(r.message); } catch (err: any) { toast(err.message, true); }
-  }
-  if (!s) return <Empty>Loading…</Empty>;
-  return (
-    <>
-      <div className="panel pad">
-        <h2>Google access</h2>
-        <p>Share every company sheet, the Main Spreadsheet and the assignment sheet with <span className="code">{s.serviceAccountEmail || '(service account not configured)'}</span> as <b>Viewer</b>. The portal only ever reads them.</p>
-        <p>The <b>PSM task sheet</b> needs <b>Editor</b> access for the same account: the portal writes only Input, Output, Shortlisting Logic and Delivered date &amp; time on a task’s row, when a PSM clicks “Update the sheet”.
-          {s.canWrite ? <> Updates are written as <b>{s.writeAccount}</b>.</> : <> <b style={{ color: 'var(--warn-ink)' }}>Right now the portal cannot write</b> — connect a Google account below. PSM updates are saved and written automatically once it is connected.</>}</p>
-        <div className="kv small"><span className="muted">Last check</span><span>{s.last_poll_at ? fmtDateTime(s.last_poll_at) : 'never'}</span>
-          <span className="muted">Last full check</span><span>{s.last_full_at ? fmtDateTime(s.last_full_at) : 'never'}</span>
-          <span className="muted">Task sheet last read</span><span>{s.task_last_read ? fmtDateTime(s.task_last_read) : s.task_sheet_id ? 'not yet' : 'not connected'}</span>
-          <span className="muted">Drill-down tab last read</span><span>{s.drill_last_read ? fmtDateTime(s.drill_last_read) : s.task_sheet_id ? 'not yet' : 'not connected'}</span>
-          {s.drill_last_error && <><span className="muted">Drill-down tab problem</span><span style={{ color: 'var(--bad)' }}>{s.drill_last_error}</span></>}
-          {s.task_last_error && <><span className="muted">Task sheet problem</span><span style={{ color: 'var(--bad)' }}>{s.task_last_error}</span></>}</div>
-      </div>
-      <GoogleAccountPanel info={s} onChange={setS} />
-      <PrepPromptPanel />
-      <div className="panel pad" style={{ marginTop: 16 }}>
-        <h2>Sheets</h2>
-        <form className="form-grid" onSubmit={save}>
-          <SheetTabPicker kind="main" label="Main Spreadsheet (company master) link" sheet={form.mainSpreadsheet} tab={form.mainSheetName}
-            needs="“Company Name”, “CRP Month” and “Company Sheet Link” columns in the same header row"
-            onSheet={(v) => setForm((f) => ({ ...f, mainSpreadsheet: v }))} onTab={(v) => setForm((f) => ({ ...f, mainSheetName: v }))} />
-          <SheetTabPicker kind="drill" lockSheet label="Interview prep: the drill-down tab of the PSM sheet (same sheet as above)" sheet={form.taskSheet} tab={form.drillTab}
-            needs="“Company Name” and “Prep given by” columns in the same header row (tab “Edge Team drill down”)"
-            onSheet={() => undefined} onTab={(v) => setForm((f) => ({ ...f, drillTab: v }))} />
-          <label className="field">Watch company sheets from CRP Month
-            <select value={form.companyFromMonth} onChange={(e) => setForm((f) => ({ ...f, companyFromMonth: e.target.value }))}>
-              {['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].map((m) => <option key={m}>{m}</option>)}</select>
-            <span className="small muted">Only rows of this month and the next three (Dec → Dec, Jan, Feb, Mar) whose <b>Company Sheet Link</b> is filled are watched. Every tab (batch) of that company sheet is checked; the internal sheet is never read.</span></label>
-          <SheetTabPicker kind="assignment" label="Assigned-candidates (PSM-wise) sheet link" sheet={form.assignmentSheet} tab={form.assignmentTab}
-            needs="a mobile column (Mobile / Mobile Number / Phone…) and a PSM column (Mentor / PSM / Assigned Mentor…) in the same tab"
-            onSheet={(v) => setForm((f) => ({ ...f, assignmentSheet: v }))} onTab={(v) => setForm((f) => ({ ...f, assignmentTab: v }))} />
-          <SheetTabPicker kind="task" label="PSM task sheet (“Edge Team PC || PSM Task Coordination”) link" sheet={form.taskSheet} tab={form.taskTab}
-            needs="“Company Name” and “Task Done by (PSM)” columns in the same header row"
-            onSheet={(v) => setForm((f) => ({ ...f, taskSheet: v }))} onTab={(v) => setForm((f) => ({ ...f, taskTab: v }))} />
-          <label className="field" style={{ gridColumn: 'span 2' }}>Day plan sheet link (the team’s daily work sheet)
-            <input type="text" value={form.dayplanSheet} onChange={(e) => setForm((f) => ({ ...f, dayplanSheet: e.target.value }))} placeholder="https://docs.google.com/spreadsheets/d/…" />
-            <span className="small muted">The connected Google account needs <b>Editor</b> access. Needs the columns Date, Owner and Agenda in the first rows.</span></label>
-          <label className="field">Day plan tab name
-            <input type="text" value={form.dayplanTab} onChange={(e) => setForm((f) => ({ ...f, dayplanTab: e.target.value }))} placeholder="> 8" /></label>
-          <div><button className="btn">Save</button></div>
-        </form>
-      </div>
-      <div className="panel pad" style={{ marginTop: 16 }}>
-        <h2>Import pools from the assignment sheet</h2>
-        <p className="small muted">Adds candidates whose mobile is not in the portal yet, owned by their mentor (mentor names must match users&apos; names). Existing candidates and portal edits are never overwritten. Safe to run again.</p>
-        <div className="toolbar">
-          <input type="text" placeholder="Only this mentor (optional, e.g. Rakesh)" value={onlyMentor} onChange={(e) => setOnlyMentor(e.target.value)} />
-          <button className="btn" disabled={busy} onClick={importAssignments}>{busy ? 'Importing…' : 'Import now'}</button>
-          <button className="btn ghost" onClick={importMain}>Import companies from Main Spreadsheet now</button>
-        </div>
-        {result && (
-          <div className="kv small">
-            <span className="muted">Added</span><span>{result.added} ({result.unassigned} without a PSM yet)</span>
-            <span className="muted">PSM filled in</span><span>{result.filled}</span>
-            <span className="muted">Assessment details refreshed</span><span>{result.detailsUpdated ?? 0} candidate(s)</span>
-            <span className="muted">Already in the portal</span><span>{result.alreadyPresent}</span>
-            <span className="muted">No mentor in the sheet</span><span>{result.noMentor}{result.noMentor > 0 && ' — unassigned ones are in Candidates → Unassigned'}</span>
-            {result.mobilesAdded > 0 && <><span className="muted">Mobile numbers filled in</span><span>{result.mobilesAdded}</span></>}
-            {result.noMobile?.length > 0 && <><span className="muted">Added without a mobile</span><span><ul className="issues">{result.noMobile.map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></span></>}
-            <span className="muted">Per mentor</span><span>{Object.entries(result.perMentor).map(([k, v]) => `${k} ${v}`).join(', ') || '—'}</span>
-            {result.unknownMentors.length > 0 && <><span className="muted">Mentors not yet users</span><span style={{ color: 'var(--bad)' }}>{result.unknownMentors.join(', ')} — add them in Users, then import again</span></>}
-            {result.conflicts.length > 0 && <><span className="muted">Conflicts (not changed)</span><span><ul className="issues">{result.conflicts.map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></span></>}
-            {result.invalid.length > 0 && <><span className="muted">Skipped rows</span><span><ul className="issues">{result.invalid.map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></span></>}
-          </div>
-        )}
-      </div>
-    </>
   );
 }
 

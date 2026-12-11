@@ -111,34 +111,3 @@ export function PrepDocPicker({ doc, round, onUse }: { doc: ReturnType<typeof us
     </>
   );
 }
-
-interface PromptInfo { prompt: string; custom: boolean; updatedAt: string; aiReady: boolean }
-
-/** Admin: the instructions the AI follows when writing a prep document. */
-export function PrepPromptPanel() {
-  const toast = useToast();
-  const [res, setRes] = useState<PromptInfo | null>(null);
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const fill = (r: PromptInfo) => { setRes(r); setText(r.prompt); };
-  useEffect(() => { api('GET', 'admin/prep-prompt').then(fill).catch((e) => toast(e.message, true)); }, [toast]);
-  if (!res) return null;
-  async function save(prompt: string) {
-    setBusy(true);
-    try { fill(await api('PUT', 'admin/prep-prompt', { prompt })); toast(prompt ? 'Prompt saved' : 'Back to the default prompt'); } catch (e: any) { toast(e.message, true); }
-    setBusy(false);
-  }
-  return (
-    <div className="panel pad" style={{ marginTop: 16 }}>
-      <h2>Prep document prompt</h2>
-      <p className="small">Paste your prompt here. Every prep document is written by following it. To give a reference document, paste its text below your prompt and say “Use this only as an example of the format”. The company, round and the ticked drill-downs are added automatically.
-        {' '}<span className="muted">{res.custom ? `Your prompt, saved ${res.updatedAt}.` : 'Showing the default prompt.'}</span></p>
-      {!res.aiReady && <div className="alert warn"><div>No AI key on the server yet. Add <span className="code">GEMINI_API_KEY</span> (and, as backup, <span className="code">MISTRAL_API_KEY</span>) to the server settings and restart.</div></div>}
-      <textarea rows={14} style={{ width: '100%' }} value={text} onChange={(e) => setText(e.target.value)} aria-label="Prep document prompt" />
-      <div className="toolbar" style={{ marginTop: 10 }}>
-        <button className="btn" disabled={busy || !text.trim() || text === res.prompt} onClick={() => save(text)}>Save prompt</button>
-        {res.custom && <button className="btn ghost" disabled={busy} onClick={() => { if (confirm('Replace your prompt with the default one?')) save(''); }}>Use the default</button>}
-      </div>
-    </div>
-  );
-}
