@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, fmtDateTime } from '@/lib/client';
 import { Icon } from './icons';
 import { Empty, Modal, Person, Pill, useToast } from './ui';
-import { PrepDocBuilder } from './PrepDocs';
+import { PrepDocPicker, usePrepDoc } from './PrepDocs';
 
 interface PrepRow {
   key: string; row: number; present: boolean; baseline: boolean; interviewMs: number | null;
@@ -46,10 +46,6 @@ function dtSheet(v: string): string {
 const nowInput = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const isUrl = (s?: string) => /^https?:\/\//i.test(s || '');
 const tone = (g: string) => (g === 'Yes' ? 'Selected' : /dnp|missed|cancled|busy|not /i.test(g) ? 'OnHold' : g ? 'InProgress' : 'x');
-
-function Link({ href, label, icon = 'arrow' }: { href?: string; label: string; icon?: string }) {
-  return isUrl(href) ? <a className="btn ghost sm" href={href} target="_blank" rel="noreferrer"><Icon name={icon} size={13} /> {label}</a> : null;
-}
 
 export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpenKey }: {
   scopeAs: string; adminView: boolean; stamp: string; onChanged: () => void; openKey: string | null; setOpenKey: (k: string | null) => void;
@@ -156,30 +152,37 @@ const MORE: { id: 'drilldown' | 'rsa'; label: string; icon: string; fields: [str
   { id: 'rsa', label: 'RSA call', icon: 'clock', fields: [['rsaBy', 'RSA call by', 'select', RSA_BY], ['rsaCallRemarks', 'Call remarks on RSA', 'select', CALL_REMARKS], ['rsaRemarks', 'RSA remarks', 'area'], ['links', 'Links', 'url']] },
 ];
 
-function PrepModal({ rowKey, onClose, onSaved }: { rowKey: string; onClose: () => void; onSaved: () => void }) {
+type Tab = 'doc' | 'record' | 'drilldown' | 'rsa';
+
+export function PrepModal({ rowKey, onClose, onSaved }: { rowKey: string; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
   const [res, setRes] = useState<any>(null);
   const [form, setForm] = useState<Form>({});
-  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [tab, setTab] = useState<Tab>('doc');
   const [busy, setBusy] = useState(false);
   const fill = (r: any) => {
     setRes(r);
-    const v = r.row.values;
-    setForm({ ...v, prepDate: r.row.form.prepDate, prepTime: r.row.form.prepTime });
-    setOpen((o) => ({ drilldown: o.drilldown ?? !!(v.ddLink || v.ddBy || v.ddCallRemarks || v.ddRemarks), rsa: o.rsa ?? !!(v.rsaBy || v.rsaCallRemarks || v.rsaRemarks || v.links) }));
+    setForm({ ...r.row.values, prepDate: r.row.form.prepDate, prepTime: r.row.form.prepTime });
   };
   useEffect(() => {
-    api('GET', 'prep/' + encodeURIComponent(rowKey)).then(fill).catch((e) => { toast(e.message, true); onClose(); });
+    api('GET', 'prep/' + encodeURIComponent(rowKey)).then((r) => {
+      fill(r);
+      // a document (or the prep) is already there: start on the record
+      setTab(r.row.values.prepDoc || r.row.prepGiven ? 'record' : 'doc');
+    }).catch((e) => { toast(e.message, true); onClose(); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowKey]);
-  if (!res) return <Modal onClose={onClose}><Empty>Loading…</Empty></Modal>;
+  const doc = usePrepDoc(rowKey, !!res && tab === 'doc', (url) => { setForm((f) => ({ ...f, prepDoc: url })); setTab('record'); });
+  if (!res) return <Modal sheet onClose={onClose}><Empty>Loading…</Empty></Modal>;
   const p: PrepRow = res.row;
   const opts = res.options as { prepGiven: string[]; psmNames: string[] };
-  const set = (k: string) => (e: any) => setForm({ ...form, [k]: e.target.value });
+  const set = (k: string) => (e: any) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   const baseline = (k: string) => (k === 'prepDate' ? p.form.prepDate : k === 'prepTime' ? p.form.prepTime : p.values[k] ?? '');
   const changedKeys = Object.keys(form).filter((k) => (form[k] ?? '') !== baseline(k) && (k in p.values));
   const canSend = changedKeys.length > 0 && !busy;
+  const w = p.write;
+  const pending = w.status === 'FAILED' || w.status === 'PENDING';
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -189,9 +192,9 @@ function PrepModal({ rowKey, onClose, onSaved }: { rowKey: string; onClose: () =
       const body: Form = {}; changedKeys.forEach((k) => { body[k] = form[k] ?? ''; });
       const r = await api('POST', `prep/${encodeURIComponent(rowKey)}/submit`, body);
       fill(r); onSaved();
-      const w = r.row.write;
-      toast(w.status === 'WRITTEN' ? `Updated in the sheet (row ${r.row.row})` : w.status === 'PENDING' ? 'Saved — it will be written to the sheet as soon as access allows' : `Saved, but not written: ${w.error}`, w.status === 'FAILED');
-      if (w.status !== 'FAILED') { onClose(); return; }
+      const done = r.row.write;
+      toast(done.status === 'WRITTEN' ? `Updated in the sheet (row ${r.row.row})` : done.status === 'PENDING' ? 'Saved — it will be written to the sheet as soon as access allows' : `Saved, but not written: ${done.error}`, done.status === 'FAILED');
+      if (done.status !== 'FAILED') { onClose(); return; }
     } catch (err: any) { toast(err.message, true); }
     setBusy(false);
   }
@@ -205,14 +208,14 @@ function PrepModal({ rowKey, onClose, onSaved }: { rowKey: string; onClose: () =
     const n = nowIso();
     setForm((f) => ({ ...f, prepGiven: f.prepGiven || 'Yes', prepDate: n.date, prepTime: n.time, prepBy: f.prepBy || p.prepBy }));
   }
-  const w = p.write;
+
   const group = (g: (typeof MORE)[number]) => (
-    <div className="prep-more" key={g.id}>
+    <div className="pm-grid">
       {g.fields.map(([k, label, kind, list]) => {
         const val = form[k] ?? '';
         return (
-          <label key={k} className="field" style={kind === 'area' ? { gridColumn: '1 / -1' } : undefined}>{label}
-            {kind === 'area' ? <textarea rows={2} value={val} onChange={set(k)} />
+          <label key={k} className={'field' + (kind === 'area' || kind === 'url' ? ' full' : '')}>{label}
+            {kind === 'area' ? <textarea rows={3} value={val} onChange={set(k)} />
               : kind === 'select' ? (
                 <select value={val} onChange={set(k)}>
                   <option value="">—</option>
@@ -220,93 +223,101 @@ function PrepModal({ rowKey, onClose, onSaved }: { rowKey: string; onClose: () =
                   {list!.map((o) => <option key={o} value={o}>{o}</option>)}
                 </select>)
               : kind === 'dt' ? (
-                <span className="row-inline">
+                <span className="pm-row">
                   <input type="datetime-local" value={dtInput(val)} onChange={(e) => setForm((f) => ({ ...f, [k]: dtSheet(e.target.value) }))} />
                   <button type="button" className="chip" onClick={() => setForm((f) => ({ ...f, [k]: dtSheet(nowInput()) }))}>Now</button>
                   {val && !dtInput(val) && <span className="small muted" title="Written in the sheet as typed; pick a date and time to replace it">sheet: {val}</span>}
                 </span>)
               : kind === 'url' ? (
-                <span className="row-inline">
+                <span className="pm-row">
                   <input type="text" value={val} onChange={set(k)} placeholder="https://…" />
-                  {isUrl(val.trim()) && <a className="btn ghost" href={val.trim()} target="_blank" rel="noreferrer"><Icon name="arrow" size={14} /> Open</a>}
+                  {isUrl(val.trim()) && <a className="btn ghost" href={val.trim()} target="_blank" rel="noreferrer">Open ↗</a>}
                 </span>)
               : <input type="text" value={val} onChange={set(k)} />}</label>);
       })}
     </div>
   );
+
+  const facts: [string, string][] = ([['Interview', [p.interviewDate, p.interviewTime].filter(Boolean).join(', ')], ['PC', p.pc], ['Status', p.status], ['Mode', p.mode], ['Rounds', p.za]] as [string, string][]).filter(([, v]) => v);
+  const links: [string, string][] = ([['Resume', p.resume], ['HubSpot', p.hubspot], ['Meeting', p.meeting], ['Recording', p.recording], ['Transcript', p.transcript]] as [string, string][]).filter(([, v]) => isUrl(v));
+  const filled = (keys: string[]) => keys.some((k) => form[k]);
+  const tabs: [Tab, string, boolean][] = [
+    ['doc', 'Prep document', false],
+    ['record', 'Prep record', !!form.prepGiven],
+    ['drilldown', 'Drilldown call', filled(['ddLink', 'ddBy', 'ddCallRemarks', 'ddRemarks'])],
+    ['rsa', 'RSA call', filled(['rsaBy', 'rsaCallRemarks', 'rsaRemarks', 'links'])],
+  ];
+  const newDoc = doc.made?.docUrl && form.prepDoc === doc.made.docUrl;
+
   return (
-    <Modal wide onClose={onClose}>
-      <div className="task-head">
-        <div>
-          <h2 style={{ margin: 0 }}>{p.candidate || 'Candidate'}</h2>
-          <div className="muted small">{[p.mobile, p.company, p.round].filter(Boolean).join(' · ')}</div>
+    <Modal sheet onClose={onClose}>
+      <header className="pm-head">
+        <div className="pm-title">
+          <h2>{p.candidate || 'Candidate'}</h2>
+          {p.prepGiven ? <Pill label={'Prep: ' + p.prepGiven} kind={tone(p.prepGiven)} /> : <Pill label="To prep" kind="OnHold" />}
         </div>
-        {p.prepGiven ? <Pill label={'Prep: ' + p.prepGiven} kind={tone(p.prepGiven)} /> : <Pill label="To prep" kind="OnHold" />}
-      </div>
+        <div className="pm-sub">{[p.company, p.round, p.mobile].filter(Boolean).join(' · ')}</div>
+        <dl className="pm-facts">
+          {facts.map(([k, v]) => <div key={k} title={v}><dt>{k}</dt><dd>{v}</dd></div>)}
+        </dl>
+        {links.length > 0 && <div className="pm-links">{links.map(([label, href]) => <a key={label} href={href} target="_blank" rel="noreferrer">{label} ↗</a>)}</div>}
+      </header>
 
-      <div className="task-facts" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
-        <div><span>Interview date</span><b>{p.interviewDate || '—'}</b></div>
-        <div><span>Timings</span><b>{p.interviewTime || '—'}</b></div>
-        <div><span>Round category</span><b>{p.round || '—'}</b></div>
-        <div><span>Candidate’s status</span><b>{p.status || '—'}</b></div>
-        <div style={{ gridColumn: 'span 2' }}><span>Rounds (za)</span><b>{p.za || '—'}</b></div>
-        <div><span>Interview mode</span><b>{p.mode || '—'}</b></div>
-        <div><span>PC</span><b>{p.pc || '—'}</b></div>
-      </div>
-      <div className="task-links" style={{ margin: '10px 0 4px' }}>
-        <Link href={p.resume} label="Resume" /><Link href={p.hubspot} label="HubSpot" /><Link href={p.meeting} label="Meeting link" />
-        <Link href={p.recording} label="Recording" /><Link href={p.transcript} label="Transcript" />
-      </div>
+      <nav className="pm-tabs">
+        {tabs.map(([id, label, done]) => (
+          <button key={id} type="button" className={'pm-tab' + (tab === id ? ' on' : '')} aria-current={tab === id} onClick={() => setTab(id)}>
+            {label}{done && <i aria-label="filled" />}</button>))}
+      </nav>
 
-      <div className="prep-cols">
-      <PrepDocBuilder rowKey={rowKey} round={p.round} onLink={(url) => setForm((f) => ({ ...f, prepDoc: url }))} />
-
-      <form className="task-form" onSubmit={submit}>
-        <div className="prep-head"><b>Prep</b>
-          <button type="button" className="btn ghost sm" onClick={fillNow} title="Prep given: Yes, today, now">Fill “Yes · today · now”</button></div>
-        <div className="prep-grid">
-          <label className="field">Prep given
-            <select value={form.prepGiven ?? ''} onChange={set('prepGiven')}><option value="">—</option>{opts.prepGiven.map((o) => <option key={o}>{o}</option>)}</select></label>
-          <label className="field">Prep given by
-            <input type="text" list="prep-names" value={form.prepBy ?? ''} onChange={set('prepBy')} placeholder="RAKESH" />
-            <datalist id="prep-names">{opts.psmNames.map((n) => <option key={n} value={n} />)}</datalist></label>
-          <label className="field">Prep date<input type="date" value={form.prepDate ?? ''} onChange={set('prepDate')} /></label>
-          <label className="field">Prep time<input type="time" value={form.prepTime ?? ''} onChange={set('prepTime')} /></label>
-          <label className="field" style={{ gridColumn: '1 / -1' }}>Prep document
-            <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <input type="text" style={{ flex: 1 }} value={form.prepDoc ?? ''} onChange={set('prepDoc')} placeholder="https://docs.google.com/document/…" />
-              {isUrl((form.prepDoc ?? '').trim()) && <a className="btn ghost" href={(form.prepDoc ?? '').trim()} target="_blank" rel="noreferrer"><Icon name="arrow" size={14} /> Open</a>}
-            </span></label>
-          <label className="field" style={{ gridColumn: '1 / -1' }}>Remarks
-            <textarea rows={2} value={form.prepRemarks ?? ''} onChange={set('prepRemarks')} placeholder="What was covered, how the candidate responded…" /></label>
+      {/* Enter in a field must never write to the sheet by accident: only the button does */}
+      <form className="pm-form" onSubmit={submit} onKeyDown={(e) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') e.preventDefault(); }}>
+        <div className="pm-body">
+          {tab === 'doc' && <PrepDocPicker doc={doc} round={p.round} onUse={(url) => { setForm((f) => ({ ...f, prepDoc: url })); setTab('record'); }} />}
+          {tab === 'record' && (<>
+            {newDoc && (
+              <div className="pm-ready">
+                <span><b>Prep document is ready.</b> Its link is filled in below. Click “Update the sheet” to save it.</span>
+                <a className="btn sm" href={doc.made!.docUrl} target="_blank" rel="noreferrer">Open ↗</a>
+              </div>)}
+            <div className="pm-grid">
+              <label className="field">Prep given
+                <select value={form.prepGiven ?? ''} onChange={set('prepGiven')}><option value="">—</option>{opts.prepGiven.map((o) => <option key={o}>{o}</option>)}</select></label>
+              <label className="field">Prep given by
+                <input type="text" list="prep-names" value={form.prepBy ?? ''} onChange={set('prepBy')} placeholder="RAKESH" />
+                <datalist id="prep-names">{opts.psmNames.map((n) => <option key={n} value={n} />)}</datalist></label>
+              <label className="field">Prep date<input type="date" value={form.prepDate ?? ''} onChange={set('prepDate')} /></label>
+              <label className="field">Prep time<input type="time" value={form.prepTime ?? ''} onChange={set('prepTime')} /></label>
+              <div className="full"><button type="button" className="chip" onClick={fillNow}>Fill “Yes · today · now”</button></div>
+              <label className="field full">Prep document link
+                <span className="pm-row">
+                  <input type="text" value={form.prepDoc ?? ''} onChange={set('prepDoc')} placeholder="https://docs.google.com/document/…" />
+                  {isUrl((form.prepDoc ?? '').trim()) && <a className="btn ghost" href={(form.prepDoc ?? '').trim()} target="_blank" rel="noreferrer">Open ↗</a>}
+                </span></label>
+              <label className="field full">Remarks
+                <textarea rows={3} value={form.prepRemarks ?? ''} onChange={set('prepRemarks')} placeholder="What was covered, how the candidate responded…" /></label>
+            </div>
+          </>)}
+          {tab === 'drilldown' && group(MORE[0])}
+          {tab === 'rsa' && group(MORE[1])}
+          {tab !== 'doc' && w.status && (
+            <div className={'write-status ' + w.status}>
+              <Icon name={w.status === 'WRITTEN' ? 'check' : 'clock'} size={15} />
+              <span>{w.status === 'WRITTEN' ? <>In the sheet since {fmtDateTime(w.at)}{p.submission ? ` · updated by ${p.submission.by}` : ''}</>
+                : w.status === 'PENDING' ? <>Saved. Waiting to be written: {w.error || 'it will be written on the next check.'}</> : <>Not written: {w.error}</>}</span>
+            </div>)}
         </div>
 
-        <div className="prep-more-bar" role="group" aria-label="More details">
-          <span className="small muted">More:</span>
-          {MORE.map((g) => (
-            <button key={g.id} type="button" className={'chip' + (open[g.id] ? ' on' : '')} aria-expanded={!!open[g.id]} onClick={() => setOpen({ ...open, [g.id]: !open[g.id] })}>
-              <Icon name={g.icon} size={13} /> {g.label}</button>))}
-        </div>
-        {MORE.filter((g) => open[g.id]).map((g) => <div key={g.id}><h4 className="prep-sub">{g.label}</h4>{group(g)}</div>)}
-
-        <div className="prep-actions">
-          <div className="task-actions">
+        <footer className="pm-foot">
+          {tab === 'doc' ? (<>
+            <span className="pm-hint">{doc.busy ? 'This usually takes under a minute.' : doc.picked.length ? `${doc.picked.length} selected` : 'Tick at least one past interview.'}</span>
+            <button type="button" className="btn" disabled={doc.busy || !doc.picked.length || !doc.res?.aiReady} onClick={doc.generate}>{doc.busy ? 'Writing…' : 'Generate prep document'}</button>
+          </>) : (<>
+            <span className="pm-hint">{changedKeys.length ? `${changedKeys.length} change${changedKeys.length > 1 ? 's' : ''} for row ${p.row}` : 'No changes yet'}</span>
+            {pending && <button type="button" className="btn ghost" disabled={busy} onClick={retry}>Try again</button>}
             <button className="btn" disabled={!canSend}><Icon name="sheet" size={15} /> {busy ? 'Updating…' : 'Update the sheet'}</button>
-            {w.status === 'FAILED' || w.status === 'PENDING' ? <button type="button" className="btn ghost" disabled={busy} onClick={retry}>Try the pending update again</button> : null}
-            <button type="button" className="btn ghost" onClick={onClose}>Close</button>
-          </div>
-          <div className="small muted">
-            {changedKeys.length ? `${changedKeys.length} field(s) will be written to row ${p.row}. Nothing else in the sheet changes.` : 'Change a field to enable the update.'}
-          </div>
-        </div>
-        {w.status && (
-          <div className={'write-status ' + w.status}>
-            <Icon name={w.status === 'WRITTEN' ? 'check' : 'clock'} size={15} />
-            <span>{w.status === 'WRITTEN' ? <>In the sheet since {fmtDateTime(w.at)}{p.submission ? ` · updated by ${p.submission.by}` : ''}</>
-              : w.status === 'PENDING' ? <>Saved. Waiting to be written: {w.error || 'it will be written on the next check.'}</> : <>Not written: {w.error}</>}</span>
-          </div>)}
+          </>)}
+        </footer>
       </form>
-      </div>
     </Modal>
   );
 }
