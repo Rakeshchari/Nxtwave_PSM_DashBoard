@@ -49,7 +49,9 @@ export function Tasks({ scopeAs, adminView, stamp, onChanged, openKey, setOpenKe
   const shown = tasks
     .filter((t) => filter === 'all' || (filter === 'active' ? t.status !== 'DELIVERED' : t.status === filter))
     .filter((t) => !term || [t.company, t.tech, t.product, t.jobId, t.psmName, t.remarks, t.pc, t.crm].join(' ').toLowerCase().includes(term))
-    .sort((a, b) => order[a.status] - order[b.status] || (a.deadlineMs ?? 9e15) - (b.deadlineMs ?? 9e15));
+    // work still to do first (most urgent deadline first); delivered ones after it, the most recently delivered at the top
+    .sort((a, b) => order[a.status] - order[b.status]
+      || (a.status === 'DELIVERED' ? (b.deliveredMs ?? b.deadlineMs ?? 0) - (a.deliveredMs ?? a.deadlineMs ?? 0) : (a.deadlineMs ?? 9e15) - (b.deadlineMs ?? 9e15)));
 
   if (!res) return <Empty>Loading…</Empty>;
   const sheet = res.sheet;

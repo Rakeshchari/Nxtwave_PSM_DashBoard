@@ -311,7 +311,7 @@ function shape(t: any, canWrite: boolean) {
     sheet: { input: t.sheet_input, output: t.sheet_output, logic: t.sheet_logic, delivered: t.sheet_delivered },
     submission: t.submitted_at ? { input: t.sub_input, output: t.sub_output, logic: t.sub_logic, delivered: t.sub_delivered, by: t.submitted_by, at: t.submitted_at } : null,
     write: { status: t.write_status, error: t.write_error, at: t.written_at, attempts: t.write_attempts, possible: canWrite },
-    status: taskStatus(delivered, t.deadline), deadlineMs: parseSheetDate(t.deadline), other, firstSeenAt: t.first_seen_at,
+    status: taskStatus(delivered, t.deadline), deadlineMs: parseSheetDate(t.deadline), deliveredMs: parseSheetDate(delivered), other, firstSeenAt: t.first_seen_at,
     subsheet: t.sub_tab && t.sub_tab !== '(creating)'
       ? { tab: t.sub_tab, gid: t.sub_tab_gid, by: t.sub_tab_by, at: t.sub_tab_at,
           url: `https://docs.google.com/spreadsheets/d/${t.sub_tab_sheet}/edit${t.sub_tab_gid ? '#gid=' + t.sub_tab_gid : ''}` }

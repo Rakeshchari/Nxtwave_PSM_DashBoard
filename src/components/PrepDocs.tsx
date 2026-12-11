@@ -2,9 +2,10 @@
 /** Prep documents: tick past drill-downs of a company → the portal writes a preparation document as a Google Doc. */
 import { useEffect, useState } from 'react';
 import { api, fmtDateTime } from '@/lib/client';
+import { Icon } from './icons';
 import { useToast } from './ui';
 
-interface Saved { id: string; company: string; candidate: string; round: string; sources: string[]; model: string; createdBy: string; createdAt: string; docUrl: string; shared: string }
+interface Saved { canDelete?: boolean; id: string; company: string; candidate: string; round: string; sources: string[]; model: string; createdBy: string; createdAt: string; docUrl: string; shared: string }
 interface Doc extends Saved { docError?: string }
 interface Options {
   company: string; linked: number; problems: string[]; aiReady: boolean; saved: Saved[];
@@ -14,7 +15,7 @@ interface Options {
 const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 /** The state of the "Prep document" tab; it lives in the window so switching tabs loses nothing. */
-export function usePrepDoc(rowKey: string, active: boolean, onMade: (url: string) => void) {
+export function usePrepDoc(rowKey: string, active: boolean, onMade: (url: string) => void, onDeleted: (url: string) => void) {
   const toast = useToast();
   const [res, setRes] = useState<Options | null>(null);
   const [error, setError] = useState('');
@@ -45,8 +46,19 @@ export function usePrepDoc(rowKey: string, active: boolean, onMade: (url: string
     try { done(await api('POST', `prepdocs/${id}/googledoc`)); } catch (e: any) { toast(e.message, true); }
     setBusy(false);
   }
+  /** Asks first: the Google Doc goes to the Drive bin, and a link already saved in the sheet stops working. */
+  async function remove(x: Saved) {
+    if (!confirm(`Delete this prep document?\n\nIts Google Doc moves to your Drive bin. If its link is already saved in the sheet, that link will stop working.`)) return;
+    try {
+      await api('DELETE', `prepdocs/${x.id}`);
+      setRes((r) => (r ? { ...r, saved: r.saved.filter((s) => s.id !== x.id) } : r));
+      setMade((m) => (m?.id === x.id ? null : m));
+      if (x.docUrl) onDeleted(x.docUrl);
+      toast('Prep document deleted');
+    } catch (e: any) { toast(e.message, true); }
+  }
   return {
-    res, error, picked, busy, made, generate, publish, setPicked,
+    res, error, picked, busy, made, generate, publish, remove, setPicked,
     retry: () => setError(''),
     toggle: (key: string) => setPicked((p) => (p.includes(key) ? p.filter((k) => k !== key) : [...p, key])),
   };
@@ -77,13 +89,14 @@ export function PrepDocPicker({ doc, round, onUse }: { doc: ReturnType<typeof us
       {res.saved.length > 0 && (
         <section className="pm-saved">
           <h4>Already made for {res.company}</h4>
-          {res.saved.slice(0, 2).map((x) => (
+          {res.saved.slice(0, 3).map((x) => (
             <div key={x.id} className="pm-saved-item">
               <span><b>{x.round || 'Prep document'}</b> <span className="muted small">{fmtDateTime(x.createdAt)}{WHO[x.shared] ? ` · ${WHO[x.shared]}` : ''}</span></span>
               {x.docUrl ? (<>
                 <a className="btn ghost sm" href={x.docUrl} target="_blank" rel="noreferrer">Open ↗</a>
                 <button type="button" className="btn sm" onClick={() => onUse(x.docUrl)}>Use this</button>
               </>) : <button type="button" className="btn sm" onClick={() => doc.publish(x.id)}>Create Google Doc</button>}
+              {x.canDelete && <button type="button" className="btn ghost sm pm-del" title="Delete this prep document" aria-label="Delete this prep document" onClick={() => doc.remove(x)}><Icon name="trash" size={14} /></button>}
             </div>))}
         </section>
       )}

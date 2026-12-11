@@ -172,7 +172,10 @@ export function PrepModal({ rowKey, onClose, onSaved }: { rowKey: string; onClos
     }).catch((e) => { toast(e.message, true); onClose(); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowKey]);
-  const doc = usePrepDoc(rowKey, !!res && tab === 'doc', (url) => { setForm((f) => ({ ...f, prepDoc: url })); setTab('record'); });
+  const doc = usePrepDoc(rowKey, !!res && tab === 'doc',
+    (url) => { setForm((f) => ({ ...f, prepDoc: url })); setTab('record'); },
+    // a deleted document's link that was only typed in here (not yet in the sheet) is taken out again
+    (url) => setForm((f) => (f.prepDoc === url && res?.row.values.prepDoc !== url ? { ...f, prepDoc: '' } : f)));
   if (!res) return <Modal sheet onClose={onClose}><Empty>Loading…</Empty></Modal>;
   const p: PrepRow = res.row;
   const opts = res.options as { prepGiven: string[]; psmNames: string[] };

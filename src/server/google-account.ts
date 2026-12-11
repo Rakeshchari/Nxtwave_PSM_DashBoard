@@ -187,6 +187,14 @@ export class AccountSheetWriter {
     if (await share({ type: 'domain', role: 'reader', domain: this.accountEmail.split('@')[1] })) return { url, shared: 'domain' };
     return { url, shared: 'private' };
   }
+  /** Moves a Google Doc this portal created to the Drive bin (it can be restored from there for 30 days). */
+  async trashDoc(url: string): Promise<boolean> {
+    const id = url.match(/\/d\/([\w-]+)/)?.[1];
+    if (!id) return false;
+    const { google, client } = await oauthClient();
+    client.setCredentials({ refresh_token: this.refreshToken });
+    try { await google.drive({ version: 'v3', auth: client }).files.update({ fileId: id, requestBody: { trashed: true } }); return true; } catch { return false; }
+  }
   async writeCells(id: string, tab: string, cells: CellWrite[]) {
     const s = await this.sheets();
     await this.call(id, 'write to', () => s.spreadsheets.values.batchUpdate({

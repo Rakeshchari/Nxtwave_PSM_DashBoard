@@ -47,6 +47,12 @@ let publisher = defaultPublisher;
 /** Tests only. */
 export function setDocPublisher(p: DocPublisher | null) { publisher = p ?? defaultPublisher; }
 
+export type DocTrasher = (url: string) => Promise<boolean>;
+const defaultTrasher: DocTrasher = async (url) => (await accountWriter())?.trashDoc(url) ?? false;
+let trasher = defaultTrasher;
+/** Tests only. */
+export function setDocTrasher(t: DocTrasher | null) { trasher = t ?? defaultTrasher; }
+
 export const DEFAULT_PROMPT = `You are preparing a candidate for an upcoming interview.
 You are given drill-downs (notes of what was asked) from earlier interviews at the same company.
 
@@ -125,7 +131,7 @@ export async function drillOptions(caller: Caller, rowKey: string) {
       docId: d.docId, title: d.title, link: `https://docs.google.com/document/d/${d.docId}/edit`,
       tabs: d.tabs.map((t) => ({ key: `${d.docId}/${t.id}`, title: t.title, empty: t.text.trim().length < 40 })),
     })),
-    saved: saved.rows.map(summary),
+    saved: saved.rows.map((d) => ({ ...summary(d), canDelete: caller.role === 'ADMIN' || caller.email === d.created_by })),
   };
 }
 
@@ -180,6 +186,15 @@ export async function publishPrepDoc(caller: Caller, id: string) {
   const out = await publisher(title, guideDocx(d.content));
   await q(`update psm_tracker.prep_docs set doc_url = $2, shared = $3 where id = $1`, [id, out.url, out.shared]);
   return getPrepDoc(id);
+}
+
+/** Deletes a prep document: its Google Doc goes to the Drive bin. Only whoever made it, or an admin. */
+export async function deletePrepDoc(caller: Caller, id: string) {
+  const d = await getPrepDoc(id);
+  if (caller.role !== 'ADMIN' && caller.email !== d.createdBy) throw forbidden('Only the person who made this document or an admin can delete it.');
+  const trashed = d.docUrl ? await trasher(d.docUrl).catch(() => false) : false;
+  await q(`delete from psm_tracker.prep_docs where id = $1`, [id]);
+  return { deleted: true, trashed };
 }
 
 /** Everyone signed in can read every generated document. */

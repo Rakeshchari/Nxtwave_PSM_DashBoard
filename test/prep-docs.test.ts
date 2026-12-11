@@ -1,7 +1,7 @@
 /** Prep documents: only the company's own drill-down tabs, Gemini with Mistral as backup, readable by everyone. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { companyKey, generatePrepDoc, redact, setDocPublisher, setDocReader } from '../src/server/drilldowns';
+import { companyKey, generatePrepDoc, redact, setDocPublisher, setDocReader, setDocTrasher } from '../src/server/drilldowns';
 import { docTabs } from '../src/server/google-account';
 import { guideBlocks, guideDocx } from '../src/server/prep-docx';
 import { expectOk, world } from './helpers';
@@ -76,6 +76,15 @@ test('generate: assigned PSM only, own company tabs only, backup model, everyone
     assert.equal((await w.api(null, 'GET', 'prepdocs')).status, 401);
     assert.equal(w.src.writes.length, 0);
 
+    // delete: only whoever made it or an admin; the Google Doc goes to the bin
+    const trashed: string[] = [];
+    setDocTrasher(async (url) => { trashed.push(url); return true; });
+    assert.equal((await w.api('psm3@example.com', 'DELETE', `prepdocs/${doc.id}`)).status, 403);
+    assert.equal((await expectOk(w.api('psm1@example.com', 'GET', 'prep/P%3A5/drilldowns'))).saved[0].canDelete, true);
+    assert.equal((await expectOk(w.api('psm1@example.com', 'DELETE', `prepdocs/${doc.id}`))).trashed, true);
+    assert.deepEqual(trashed, ['https://docs.google.com/document/d/new/edit']);
+    assert.equal((await w.api('psm1@example.com', 'GET', `prepdocs/${doc.id}`)).status, 404);
+
     assert.equal((await w.api('psm1@example.com', 'PUT', 'admin/prep-prompt', { prompt: 'x' })).status, 403);
     await expectOk(w.api('admin@example.com', 'PUT', 'admin/prep-prompt', { prompt: 'Write it in five lines.' }));
     await generatePrepDoc(me, 'P:5', { tabs: [`${OWN}/t.0`] }, fakeFetch);
@@ -83,6 +92,7 @@ test('generate: assigned PSM only, own company tabs only, backup model, everyone
   } finally {
     setDocReader(null);
     setDocPublisher(null);
+    setDocTrasher(null);
     delete process.env.GEMINI_API_KEY;
     delete process.env.MISTRAL_API_KEY;
   }
