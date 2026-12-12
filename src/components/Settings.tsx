@@ -76,8 +76,12 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
   const [form, setForm] = useState<Form | null>(null);
   const [dialog, setDialog] = useState<string | null>(null);
   const [busy, setBusy] = useState('');
+  const [hire, setHire] = useState<{ sheets: number; scanned: number; failed: number; hired: number; lastScanAt: string; firstPassDone: boolean } | null>(null);
 
-  const load = useCallback(() => api('GET', 'admin/settings').then((r) => { setS(r); setForm(toForm(r)); }).catch((e) => toast(e.message, true)), [toast]);
+  const load = useCallback(() => {
+    api('GET', 'admin/hires').then(setHire).catch(() => undefined);
+    return api('GET', 'admin/settings').then((r) => { setS(r); setForm(toForm(r)); }).catch((e) => toast(e.message, true));
+  }, [toast]);
   useEffect(() => { load(); api('GET', 'admin/prep-prompt').then(setPrompt).catch((e) => toast(e.message, true)); }, [load, toast]);
   if (!s || !form) return <Empty>Loading…</Empty>;
 
@@ -113,6 +117,16 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
     if (!confirm(`Disconnect ${ga.email}? PSM updates will be saved and wait until an account is connected again.`)) return;
     try { await api('DELETE', 'admin/google-account'); toast('Disconnected'); await load(); } catch (e: any) { toast(e.message, true); }
   }
+  async function scanNow() {
+    setBusy('scan');
+    try {
+      const r = await api('POST', 'admin/hires');
+      setHire(r.status);
+      toast(r.skipped ? 'A scan is already running' : `Checked ${r.scanned} company sheet(s)${r.found ? `, ${r.found} new hire(s)` : ''}`);
+      onChanged();
+    } catch (e: any) { toast(e.message, true); }
+    setBusy('');
+  }
   async function importMain() {
     setBusy('main');
     try { const r = await api('POST', 'admin/import/main'); toast(r.message); onChanged(); } catch (e: any) { toast(e.message, true); }
@@ -146,6 +160,7 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
           sub={accessOk ? 'Sheets, Docs and Drive allowed' : ga.connected ? 'Docs or Drive not allowed yet' : 'Sheet updates wait for it'} />
         <Tile icon="refresh" label="Last check" value={ago(s.last_poll_at)} sub={`Full check: ${ago(s.last_full_at)}`} />
         <Tile icon="target" label="Task sheet read" value={s.task_last_read ? fmtDateTime(s.task_last_read) : s.task_sheet_id ? 'Not yet' : 'Not connected'} tone={s.task_last_error ? 'bad' : undefined} />
+        {hire && <Tile icon="trophy" label="Hired scan" value={`${hire.scanned} of ${hire.sheets} sheets`} sub={`${hire.hired} hired found${hire.firstPassDone ? '' : ' · first pass running'}`} tone={hire.failed ? 'warn' : undefined} />}
         <Tile icon="clock" label="Drill-down read" value={s.drill_last_read ? fmtDateTime(s.drill_last_read) : s.task_sheet_id ? 'Not yet' : 'Not connected'} tone={s.drill_last_error ? 'bad' : undefined} />
       </div>
       {problems.map((p) => <div key={p} className="alert bad"><Icon name="sheet" size={18} /><div>{p}</div></div>)}
@@ -191,6 +206,9 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
       <Card icon="inbox" title="Imports" desc="Bring candidates and companies in from your sheets. Safe to run again; existing data is never overwritten.">
         <div className="set-rows">
           <Row label="Candidates" sub="From the assigned-candidates sheet" value={<span className="muted small">Adds new people, owned by their mentor. Rows without a mentor or mobile are kept too.</span>} action={<button className="btn" onClick={() => setDialog('import')}>Import…</button>} />
+          {hire && <Row label="Hired people" sub="Every company sheet, every month"
+            value={<span className="muted small">Checks each company sheet for your candidates marked Hired, a few per minute in the background. {hire.scanned} of {hire.sheets} checked{hire.failed ? `, ${hire.failed} could not be opened` : ''}{hire.lastScanAt ? ` · last ${fmtDateTime(hire.lastScanAt)}` : ''}.</span>}
+            action={<button className="btn ghost" disabled={busy === 'scan'} onClick={scanNow}>{busy === 'scan' ? 'Scanning…' : 'Scan now'}</button>} />}
           <Row label="Companies" sub="From the Main Spreadsheet" value={<span className="muted small">Adds new companies and roles.</span>} action={<button className="btn ghost" disabled={busy === 'main'} onClick={importMain}>{busy === 'main' ? 'Importing…' : 'Import now'}</button>} />
         </div>
       </Card>

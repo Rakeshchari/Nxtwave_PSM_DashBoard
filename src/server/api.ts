@@ -90,7 +90,9 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     const auth = req.header('authorization') ?? '';
     if (!env.cronSecret || !safeEqual(auth, `Bearer ${env.cronSecret}`)) return { status: 401, body: { error: 'Unauthorized' } };
     const r = await runSync({ mode: body.mode === 'full' ? 'full' : 'quick' });
-    return ok({ status: r.status, read: r.companies.length, unchanged: r.unchanged });
+    // a little of the hire scan on every call (the timer has a short time limit)
+    const h = await (await import('./hired-scan')).scanHires({ maxReads: 10, budgetMs: 12_000 }).catch(() => null);
+    return ok({ status: r.status, read: r.companies.length, unchanged: r.unchanged, hireSheetsScanned: h?.scanned ?? 0 });
   }
 
   if (a === 'hooks' && b === 'sheet-changed' && m === 'POST') {
@@ -203,6 +205,11 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     if (b === 'prep-prompt') {
       if (m === 'GET') return ok(await drill.getPrompt());
       if (m === 'PUT') return ok(await drill.savePrompt(me, body.prompt));
+    }
+    if (b === 'hires') {
+      const scan = await import('./hired-scan');
+      if (m === 'GET') return ok(await scan.hireScanStatus());
+      if (m === 'POST') return ok({ ...(await scan.scanHires({ maxReads: 40, budgetMs: 50_000 })), status: await scan.hireScanStatus() });
     }
     if (b === 'company-watch' && m === 'GET') return ok(await admin.companyWatch(me));
     if (b === 'sync' && m === 'POST') {

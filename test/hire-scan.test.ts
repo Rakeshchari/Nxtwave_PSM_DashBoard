@@ -1,0 +1,74 @@
+/** The hire scan: every company sheet of every month, pool candidates only, read-only, quota-friendly. */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { findHires, hireScanStatus, scanHires } from '../src/server/hired-scan';
+import { hiredList } from '../src/server/hired';
+import { expectOk, world } from './helpers';
+
+const S1 = 'oldcompany_sheet_one_0000000000000000000';
+const S2 = 'oldcompany_sheet_two_0000000000000000000';
+const HEAD = ['Name', 'Mobile Number', 'Alternate Mobile', 'TR1', 'Final Status'];
+
+test('findHires: finds the header, the mobile and the final-status columns; ignores outsiders and non-hires', () => {
+  const pool = new Set(['9876500001', '9876500002']);
+  const values = [['Company X tracker'], HEAD,
+    ['Rakesh', '98765 00001', '9999999999', 'Selected', 'Hired'],
+    ['Suresh', '9876500002', '', 'Selected', 'Rejected'],
+    ['Outsider', '9000000009', '', 'Selected', 'Hired']];
+  assert.deepEqual(findHires(values, pool), [{ mobile: '9876500001', status: 'Hired', row: 3 }]);
+  assert.deepEqual(findHires([['Name', 'Notes'], ['x', 'Hired']], pool), [], 'no mobile column: nothing to match');
+});
+
+async function setup() {
+  const w = await world();
+  const add = (key: string, company: string, id: string, month: string) => w.sql(
+    `insert into psm_tracker.crp_companies (key, row_no, company, role, job_id, month, links) values ($1, 5, $2, 'SDE', $3, $4, $5)`,
+    [key, company, 'J-' + key, month, JSON.stringify({ company: `https://docs.google.com/spreadsheets/d/${id}/edit` })]);
+  await add('c1', 'Old Company One', S1, 'Aug');
+  await add('c2', 'Old Company Two', S2, 'Oct');
+  w.src.add(S1, [{ title: 'Batch 1', values: [HEAD, ['Rakesh', '9876500001', '', 'Selected', 'Hired'], ['Outsider', '9000000009', '', 'Selected', 'Hired']] }]);
+  w.src.add(S2, [{ title: 'Batch 1', values: [HEAD, ['Rahul', '9876500003', '', 'Selected', 'Offer pending']] }]);
+  return w;
+}
+
+test('first pass is history; a hire found later notifies the PSM once; sheets are never written', async () => {
+  const w = await setup();
+  const a = await scanHires({ src: w.src });
+  assert.equal(a.scanned, 2);
+  assert.equal(a.found, 1);
+  assert.deepEqual((await hiredList({ scope: 'psm1@example.com' })).map((h) => [h.name, h.company, h.source]), [['Rakesh', 'Old Company One', 'scan']]);
+  assert.deepEqual(await w.sql(`select * from psm_tracker.notifications where type = 'HIRED'`), [], 'the first full pass is silent');
+  assert.equal((await hireScanStatus()).firstPassDone, true);
+
+  assert.equal((await scanHires({ src: w.src })).scanned, 0, 'nothing is due again within a day');
+  w.src.edit(S2, 'Batch 1', [HEAD, ['Rahul', '9876500003', '', 'Selected', 'Hired']]);
+  w.at(25 * 60);
+  const b = await scanHires({ src: w.src });
+  assert.equal(b.found, 1);
+  const n = await w.sql(`select psm_email, company_name, message from psm_tracker.notifications where type = 'HIRED'`);
+  assert.deepEqual(n.map((x) => [x.psm_email, x.company_name]), [['psm2@example.com', 'Old Company Two']]);
+  assert.equal((await scanHires({ src: w.src })).found, 0);
+  assert.equal((await w.sql(`select * from psm_tracker.notifications where type = 'HIRED'`)).length, 1, 'never twice');
+  assert.equal(w.src.writes.length, 0);
+});
+
+test('reads per run are limited, and the hired list reaches the dashboard, scoped to the owner', async () => {
+  const w = await setup();
+  const part = await scanHires({ src: w.src, maxReads: 2 });
+  assert.equal(part.scanned, 1);
+  assert.equal(part.stoppedBy, 'reads');
+  assert.equal(part.remaining, 1);
+  assert.equal((await hireScanStatus()).firstPassDone, false);
+  await scanHires({ src: w.src, maxReads: 20 });
+
+  const mine = await expectOk(w.api('psm1@example.com', 'GET', 'dashboard'));
+  assert.deepEqual(mine.hires.map((h: any) => [h.name, h.company]), [['Rakesh', 'Old Company One']]);
+  const other = await expectOk(w.api('psm2@example.com', 'GET', 'dashboard'));
+  assert.deepEqual(other.hires, []);
+  const h = await expectOk(w.api('psm1@example.com', 'GET', 'history?mobile=9876500001'));
+  assert.deepEqual(h.hired.map((x: any) => x.company), ['Old Company One']);
+  const pool = (await expectOk(w.api('psm1@example.com', 'GET', 'pool'))).candidates;
+  assert.deepEqual(pool.find((c: any) => c.mobile === '9876500001').hiredAt, ['Old Company One']);
+  assert.equal((await w.api('psm1@example.com', 'POST', 'admin/hires')).status, 403);
+  assert.equal((await expectOk(w.api('admin@example.com', 'GET', 'admin/hires'))).sheets, 2);
+});

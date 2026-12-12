@@ -7,6 +7,7 @@
 import { formatTimestamp } from '@/core';
 import { env } from './env';
 import { S, getSetting } from './settings';
+import { scanHires } from './hired-scan';
 import { runSync } from './sync';
 
 const g = globalThis as unknown as { __psmScheduler?: NodeJS.Timeout; __psmRunning?: boolean };
@@ -24,6 +25,8 @@ export async function tick() {
       console.log(`[sync] ${fullDue ? 'full' : 'quick'} ${r.status}: read ${r.companies.length}, unchanged ${r.unchanged}, changes ${changes}` +
         (r.onboarded.length ? `, new companies: ${r.onboarded.length}` : '') + (r.setupErrors.length ? `, setup errors: ${r.setupErrors.join('; ')}` : ''));
     }
+    const h = await scanHires();
+    if (h.scanned) console.log(`[hires] scanned ${h.scanned} company sheet(s), ${h.reads} reads, new hires ${h.found}, ${h.remaining} left`);
   } catch (e: any) {
     console.error('[sync] check failed:', e?.message ?? e);
   } finally {

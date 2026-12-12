@@ -9,7 +9,7 @@ import { isNoMobile } from '@/core';
 import { q } from './db';
 import { badRequest } from './errors';
 import { ACTIVITY, COMPANY, RULE, SNAPSHOT, SYNC_RUN, fromDb, notificationFromDb, studentFromDb } from './mappers';
-import { hireKey, hiredMap } from './hired';
+import { hireKey, hiredList, hiredMap } from './hired';
 import { S, getSetting } from './settings';
 
 async function rules() {
@@ -58,7 +58,7 @@ export async function getDashboard(caller: Caller, viewAs?: string | null) {
     taskSummary(scope),
     prepSummary(scope),
     getSetting(S.LAST_POLL_AT),
-    hiredMap({ scope }),
+    hiredList({ scope }),
   ]);
   const companies = companyRows.rows.map((c) => fromDb(COMPANY, c));
   const sync = syncRows ? syncRows.rows.reverse().map((s) => fromDb(SYNC_RUN, s)) : [];
@@ -78,9 +78,10 @@ export async function getDashboard(caller: Caller, viewAs?: string | null) {
   for (const n of data.notifications) if (prepOf.has(n.id)) n.prepKey = prepOf.get(n.id);
   data.tasks = tasks;
   // who is hired where (company sheets' Final Status): marked on the candidate rows so the page can filter on it
-  const hiredAt = new Set([...hired].flatMap(([mobile, list]) => list.map((h) => hireKey(mobile, h.company))));
+  const hiredAt = new Set(hired.map((h) => hireKey(h.mobile, h.company)));
   for (const r of data.candidates ?? []) r.hired = hiredAt.has(hireKey(String(r.mobile), String(r.company ?? '')));
-  data.hiredCount = hired.size;
+  data.hires = hired.map((h) => ({ mobile: h.mobile, name: h.name, psm: h.psmName, company: h.company, role: h.role, tab: h.tab, foundAt: h.foundAt }));
+  data.hiredCount = new Set(hired.map((h) => h.mobile)).size;
   data.prep = prep;
   data.lastSyncAt = lastSyncAt;
   if (isAdmin) {

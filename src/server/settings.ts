@@ -34,6 +34,8 @@ export const S = {
   COMPANY_TABS_AT: 'company_tabs_at',
   DAYPLAN_SHEET_ID: 'dayplan_sheet_id',
   DAYPLAN_TAB: 'dayplan_tab',
+  HIRE_LEASE: 'hire_scan_lease',
+  HIRE_BASELINE: 'hire_scan_baseline',
   PREP_PROMPT: 'prep_prompt',
   PREP_PROMPT_AT: 'prep_prompt_at',
 } as const;
@@ -60,21 +62,21 @@ export async function getSettings(keys: string[]): Promise<Record<string, string
  * Takes the sync lease for `seconds`. Returns false if another sync holds an unexpired lease.
  * Works through the transaction pooler (no advisory locks needed): one conditional UPDATE.
  */
-export async function acquireLease(seconds: number): Promise<string | false> {
+export async function acquireLease(seconds: number, key: string = S.SYNC_LEASE): Promise<string | false> {
   const now = new Date();
   const token = now.toISOString() + '|' + Math.random().toString(36).slice(2);
   const until = new Date(now.getTime() + seconds * 1000).toISOString();
-  await q(`insert into psm_tracker.settings (key, value) values ($1, '') on conflict (key) do nothing`, [S.SYNC_LEASE]);
+  await q(`insert into psm_tracker.settings (key, value) values ($1, '') on conflict (key) do nothing`, [key]);
   const r = await q(
     // value = "<expiry ISO>|<token>"; ISO strings compare correctly as text, so value < now ⇔ expired.
     `update psm_tracker.settings set value = $2 where key = $1 and (value = '' or value < $3) returning key`,
-    [S.SYNC_LEASE, until + '|' + token, now.toISOString()],
+    [key, until + '|' + token, now.toISOString()],
   );
   return r.rows.length ? token : false;
 }
 
-export async function releaseLease(token: string) {
-  await q(`update psm_tracker.settings set value = '' where key = $1 and value like $2`, [S.SYNC_LEASE, '%|' + token]);
+export async function releaseLease(token: string, key: string = S.SYNC_LEASE) {
+  await q(`update psm_tracker.settings set value = '' where key = $1 and value like $2`, [key, '%|' + token]);
 }
 
 /** Seeds Header_Aliases and Stage_Rules from the engine defaults, only into empty tables. */

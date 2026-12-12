@@ -1,5 +1,5 @@
 'use client';
-import { createContext, useContext, useMemo, useState } from 'react';
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import { ago, fmtDate, fmtDateTime, parseIst, showMobile } from '@/lib/client';
 import { DailyBars, Funnel, Ring, StackBar, type Part } from './charts';
 import { Icon } from './icons';
@@ -276,42 +276,87 @@ function dayLabel(ts: string) {
   return fmtDate(ts);
 }
 
-/** Notifications are sorted into groups, so what needs action is not buried under hundreds of "applied" alerts. */
+/**
+ * Notifications as a compact inbox: tabs on top, one slim row per notification, and many people applying to the same
+ * company folded into one row. Click a row to open it (and mark it read).
+ */
 const NOTE_GROUPS = [
-  { id: 'prep', label: 'Interview prep', hint: 'Interviews to prepare', icon: 'clock', types: ['PREP_ASSIGNED'] },
-  { id: 'tasks', label: 'Shortlisting tasks', hint: 'New tasks from the ISEs', icon: 'target', types: ['TASK_ASSIGNED'] },
-  { id: 'updates', label: 'Candidate updates', hint: 'Shortlisted, selected, rejected', icon: 'refresh', types: ['NEW_APPLICATION', 'STAGE_CHANGE'] },
-  { id: 'pc', label: 'PC’s companies', hint: 'Updates on your PC’s companies', icon: 'building', types: ['PC_STAGE'] },
-  { id: 'apps', label: 'Applications', hint: 'Who applied, who was not shortlisted', icon: 'inbox', types: ['APPLIED', 'APPLIED_SUMMARY', 'NOT_SHORTLISTED'] },
+  { id: 'prep', label: 'Interview prep', icon: 'clock', types: ['PREP_ASSIGNED'], action: true },
+  { id: 'tasks', label: 'Shortlisting', icon: 'target', types: ['TASK_ASSIGNED'], action: true },
+  { id: 'updates', label: 'Candidate updates', icon: 'refresh', types: ['NEW_APPLICATION', 'STAGE_CHANGE', 'HIRED'], action: false },
+  { id: 'pc', label: 'PC’s companies', icon: 'building', types: ['PC_STAGE'], action: false },
+  { id: 'apps', label: 'Applications', icon: 'inbox', types: ['APPLIED', 'APPLIED_SUMMARY', 'NOT_SHORTLISTED'], action: false },
 ] as const;
 const groupOfNote = (n: any) => NOTE_GROUPS.find((g) => (g.types as readonly string[]).includes(n.type))?.id ?? 'updates';
-const kindOf = (n: any) => (n.type === 'NEW_APPLICATION' ? 'New' : outcomeOf(n.next) || 'Other');
+const kindOf = (n: any) => (n.type === 'NEW_APPLICATION' ? 'New' : n.type === 'HIRED' ? 'Hired' : outcomeOf(n.next) || 'Other');
 
-/** Many people applied to the same company: one row, with the names inside. */
-function ApplyGroup({ items, open, toggle, markRead, openHistory, allScope }: { items: any[]; open: boolean; toggle: () => void; markRead: (ids: string[]) => void; openHistory: (m: string) => void; allScope: boolean }) {
-  const unread = items.filter((n) => !n.read);
-  const names = items.slice(0, 3).map((n) => n.candidate || n.mobile).join(', ');
+/** What a notification says, in one slim row. */
+function describeNote(n: any): { icon: string; tone: string; title: string; sub: string; detail: ReactNode } {
+  const who = n.candidate || n.mobile || 'Candidate';
+  const o = outcomeOf(n.next);
+  const stageTone = o === 'Selected' ? ['check', 'good'] : o === 'Rejected' ? ['x', 'bad'] : o === 'OnHold' ? ['clock', 'warn'] : ['refresh', 'neutral'];
+  switch (n.type) {
+    case 'PREP_ASSIGNED': return { icon: 'clock', tone: 'warn', title: who, sub: `${n.company || ''} · ${n.stage || 'Interview'} prep`, detail: String(n.message || '').replace(/^Prep request: [^·]*· [^—·]*(— )?/, '') };
+    case 'TASK_ASSIGNED': return { icon: 'target', tone: 'info', title: n.company || 'Company', sub: 'new shortlisting task', detail: [n.role, n.next && `deadline ${n.next}`].filter(Boolean).join(' · ') };
+    case 'PC_STAGE': return { icon: stageTone[0], tone: stageTone[1], title: who, sub: `${n.company} · PC`, detail: <><b>{n.stage}</b>&nbsp; <Transition prev={n.prev} next={n.next} /></> };
+    case 'NEW_APPLICATION': return { icon: 'spark', tone: 'info', title: who, sub: n.company || '', detail: ['Shortlisted', n.role].filter(Boolean).join(' · ') };
+    case 'HIRED': return { icon: 'trophy', tone: 'good', title: who, sub: n.company || '', detail: ['Hired', n.role].filter(Boolean).join(' · ') };
+    case 'APPLIED': return { icon: 'inbox', tone: 'info', title: who, sub: n.company || '', detail: ['Applied', n.role].filter(Boolean).join(' · ') };
+    case 'NOT_SHORTLISTED': return { icon: 'x', tone: 'bad', title: who, sub: n.company || '', detail: 'Not shortlisted' };
+    case 'APPLIED_SUMMARY': return { icon: 'inbox', tone: 'info', title: 'Applications', sub: n.company || '', detail: n.message };
+    default: return { icon: stageTone[0], tone: stageTone[1], title: who, sub: n.company || '', detail: <><b>{n.stage}</b>&nbsp; <Transition prev={n.prev} next={n.next} /></> };
+  }
+}
+
+function NoteRow({ n, open, markRead }: { n: any; open?: () => void; markRead: (ids: string[]) => void }) {
+  const d = describeNote(n);
+  const go = () => { if (!n.read) markRead([n.id]); open?.(); };
   return (
-    <>
-      <div className={'feed-item tone-info' + (unread.length ? ' unread' : '')}>
-        <div className="ico"><Icon name="inbox" size={17} /></div>
-        <div className="what">
-          <div className="line1"><b>{items[0].company}</b><span className="muted" style={{ fontWeight: 500 }}> · {items.length} candidates applied</span></div>
-          <div className="line2">{names}{items.length > 3 ? ` and ${items.length - 3} more` : ''}</div>
-          <div className="meta">{[items[0].role, fmtDateTime(items[0].createdAt)].filter(Boolean).join(' · ')}</div>
-          <div className="action"><button className="link small" onClick={toggle}>{open ? 'Hide the list' : `Show all ${items.length}`}</button></div>
+    <div className={'nr' + (n.read ? '' : ' unread') + (open ? ' click' : '')} role={open ? 'button' : undefined} tabIndex={open ? 0 : undefined}
+      onClick={go} onKeyDown={(e) => { if (open && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); go(); } }}>
+      <span className={'nr-ico t-' + d.tone}><Icon name={d.icon} size={15} /></span>
+      <div className="nr-main">
+        <div className="nr-top"><b>{d.title}</b>{d.sub && <span className="nr-sub">{d.sub}</span>}</div>
+        {d.detail ? <div className="nr-detail">{d.detail}</div> : null}
+      </div>
+      <div className="nr-side">
+        <time title={fmtDateTime(n.createdAt)}>{ago(n.createdAt)}</time>
+        {!n.read && <button type="button" className="nr-read" title="Mark read" aria-label="Mark read" onClick={(e) => { e.stopPropagation(); markRead([n.id]); }}><Icon name="check" size={14} /></button>}
+      </div>
+    </div>
+  );
+}
+
+/** Many people applied to the same company the same day: one row; the names open below as small tags. */
+function ApplyRow({ items, open, toggle, markRead, openHistory }: { items: any[]; open: boolean; toggle: () => void; markRead: (ids: string[]) => void; openHistory: (m: string) => void }) {
+  const unread = items.filter((n) => !n.read);
+  return (
+    <div className={'nr-group' + (unread.length ? ' unread' : '')}>
+      <div className={'nr click' + (unread.length ? ' unread' : '')} role="button" tabIndex={0} aria-expanded={open} onClick={toggle} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } }}>
+        <span className="nr-ico t-info nr-letter">{initials(items[0].company)}</span>
+        <div className="nr-main">
+          <div className="nr-top"><b>{items[0].company}</b><span className="nr-sub">{items.length} applied{items[0].role ? ` · ${items[0].role}` : ''}</span></div>
+          <div className="nr-detail">{items.slice(0, 3).map((n) => n.candidate || n.mobile).join(', ')}{items.length > 3 ? ` +${items.length - 3} more` : ''}</div>
         </div>
-        <div className="when">
-          <span title={fmtDateTime(items[0].createdAt)}>{ago(items[0].createdAt)}</span>
-          {unread.length > 0 && <button className="btn ghost sm" onClick={() => markRead(unread.map((n) => n.id))}>Mark {unread.length} read</button>}
+        <div className="nr-side">
+          <time title={fmtDateTime(items[0].createdAt)}>{ago(items[0].createdAt)}</time>
+          {unread.length > 0 && <button type="button" className="nr-read wide" title="Mark all of these read" onClick={(e) => { e.stopPropagation(); markRead(unread.map((n) => n.id)); }}>✓ {unread.length}</button>}
+          <span className={'nr-chev' + (open ? ' open' : '')} aria-hidden><Icon name="arrow" size={14} /></span>
         </div>
       </div>
-      {open && <div className="nt-nested">{items.map((n) => <FeedItem key={n.id} n={n} openHistory={openHistory} allScope={allScope} markRead={markRead} />)}</div>}
-    </>
+      {open && (
+        <div className="nr-names">
+          {items.map((n) => (
+            <button key={n.id} type="button" className={'nr-name' + (n.read ? '' : ' unread')} title={fmtDateTime(n.createdAt)} onClick={() => { if (!n.read) markRead([n.id]); openHistory(n.mobile); }}>
+              {n.candidate || n.mobile}<time>{ago(n.createdAt)}</time></button>))}
+        </div>)}
+    </div>
   );
 }
 
 export function Notifications({ data, openHistory, allScope, markRead }: Common & { markRead: (ids: string[] | 'ALL') => void }) {
+  const openTask = useContext(TaskOpener);
+  const openPrep = useContext(PrepOpener);
   const all = data.notifications as any[];
   const unreadBy = useMemo(() => {
     const m: Record<string, number> = {};
@@ -331,63 +376,72 @@ export function Notifications({ data, openHistory, allScope, markRead }: Common 
     if (term && ![n.candidate, n.mobile, n.company, n.role, n.stage, n.next, n.psm].join(' ').toLowerCase().includes(term)) return false;
     return true;
   });
-  // per day: people who applied to the same company (3 or more) become one row
-  const days: { label: string; rows: ({ n: any } | { key: string; items: any[] })[] }[] = [];
-  list.forEach((n) => {
-    const label = dayLabel(n.createdAt);
-    let day = days[days.length - 1];
-    if (!day || day.label !== label) { day = { label, rows: [] }; days.push(day); }
-  });
-  days.forEach((day) => {
-    const mine = list.filter((n) => dayLabel(n.createdAt) === day.label);
-    const by = new Map<string, any[]>();
-    mine.forEach((n) => { if (n.type === 'APPLIED' && n.company) { const k = `${day.label}|${n.company}|${n.role}`; by.set(k, [...(by.get(k) ?? []), n]); } });
-    const done = new Set<string>();
-    mine.forEach((n) => {
-      const k = `${day.label}|${n.company}|${n.role}`;
-      if (n.type === 'APPLIED' && n.company && (by.get(k)?.length ?? 0) >= 3) { if (!done.has(k)) { done.add(k); day.rows.push({ key: k, items: by.get(k)! }); } return; }
+  // per day; people who applied to the same company (3 or more) become one row
+  const days = useMemo(() => {
+    const out: { label: string; rows: ({ n: any } | { key: string; items: any[] })[] }[] = [];
+    list.forEach((n) => {
+      const label = dayLabel(n.createdAt);
+      let day = out[out.length - 1];
+      if (!day || day.label !== label) { day = { label, rows: [] }; out.push(day); }
       day.rows.push({ n });
     });
-  });
-  const current = NOTE_GROUPS.find((g) => g.id === group);
+    out.forEach((day) => {
+      const by = new Map<string, any[]>();
+      day.rows.forEach((r) => { const n = (r as { n: any }).n; if (n.type === 'APPLIED' && n.company) { const k = `${day.label}|${n.company}|${n.role}`; by.set(k, [...(by.get(k) ?? []), n]); } });
+      const done = new Set<string>();
+      const rows: typeof day.rows = [];
+      day.rows.forEach((r) => {
+        const n = (r as { n: any }).n, k = `${day.label}|${n.company}|${n.role}`;
+        if (n.type === 'APPLIED' && n.company && (by.get(k)?.length ?? 0) >= 3) { if (!done.has(k)) { done.add(k); rows.push({ key: k, items: by.get(k)! }); } return; }
+        rows.push(r);
+      });
+      day.rows = rows;
+    });
+    return out;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [all, group, filter, kind, term]);
+  const opener = (n: any) => (n.type === 'PREP_ASSIGNED' && n.prepKey ? () => openPrep(n.prepKey)
+    : n.type === 'TASK_ASSIGNED' && n.taskKey ? () => openTask(n.taskKey)
+    : n.mobile && n.type !== 'APPLIED_SUMMARY' ? () => openHistory(n.mobile) : undefined);
   const unreadHere = list.filter((n) => !n.read);
   const markHere = () => (group === 'all' && !term && !kind ? markRead('ALL') : markRead(unreadHere.slice(0, 500).map((n) => n.id)));
-  const pick = (id: string) => { setGroup(id); setKind(''); };
-  const side: [string, string, string, number | undefined][] = [['all', 'Everything', 'inbox', data.unreadCount || undefined], ...NOTE_GROUPS.map((g): [string, string, string, number | undefined] => [g.id, g.label, g.icon, unreadBy[g.id]])];
+  const needAction = NOTE_GROUPS.filter((g) => g.action && unreadBy[g.id] && g.id !== group);
+  const tabs: [string, string, string, number][] = [['all', 'Everything', 'inbox', data.unreadCount || 0], ...NOTE_GROUPS.map((g): [string, string, string, number] => [g.id, g.label, g.icon, unreadBy[g.id] || 0])];
   return (
-    <div className="nt-layout">
-      <nav className="nt-side" aria-label="Notification groups">
-        {side.map(([id, label, icon, n]) => (
-          <button key={id} className={'nt-group' + (group === id ? ' on' : '')} onClick={() => pick(id)} aria-current={group === id}>
-            <span className="nt-ico"><Icon name={icon} size={16} /></span><span className="nt-name">{label}</span>{n ? <b className="nt-count">{n}</b> : null}
-          </button>))}
-      </nav>
-      <div className="nt-main">
-        <div className="toolbar">
-          <div className="seg">
-            <button className={filter === 'unread' ? 'on' : ''} onClick={() => setFilter('unread')}>Unread</button>
-            <button className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>All</button>
-          </div>
-          {(group === 'updates' || group === 'pc') && [['New', 'Shortlisted'], ['Selected', 'Selected'], ['Rejected', 'Rejected'], ['OnHold', 'On hold']].map(([k, l]) => (
-            <button key={k} className={'chip' + (kind === k ? ' on' : '')} onClick={() => setKind(kind === k ? '' : k)}>{l}{kind === k && <span className="x">×</span>}</button>
-          ))}
-          <input type="search" placeholder="Search candidate, company, stage…" value={q} onChange={(e) => setQ(e.target.value)} />
-          <button className="btn ghost" disabled={!unreadHere.length || (allScope && group === 'all' && !term && !kind)} title={allScope ? 'Choose a PSM in "View as" first' : ''} onClick={markHere}>
-            <Icon name="check" size={16} /> Mark {group === 'all' ? 'all' : 'these'} read</button>
-        </div>
-        {current && <div className="small muted nt-hint">{current.hint}</div>}
-        <section className="panel">
-          {list.length ? days.map((day) => (
-            <div key={day.label}>
-              <div className="feed-day">{day.label}</div>
-              <div className="feed">{day.rows.map((r) => ('n' in r
-                ? <FeedItem key={r.n.id} n={r.n} openHistory={openHistory} allScope={allScope} markRead={markRead} />
-                : <ApplyGroup key={r.key} items={r.items} open={!!open[r.key]} toggle={() => setOpen((o) => ({ ...o, [r.key]: !o[r.key] }))} markRead={markRead} openHistory={openHistory} allScope={allScope} />))}</div>
-            </div>
-          )) : <Empty icon="inbox">{filter === 'unread' && !kind && !term ? 'You are all caught up here.' : 'No notifications match.'}</Empty>}
-        </section>
-        <p className="small muted">One notification per real change: a status that stays the same for days is never notified twice.</p>
+    <div className="nt2">
+      <div className="nt2-tabs" role="tablist">
+        {tabs.map(([id, label, icon, n]) => (
+          <button key={id} role="tab" aria-selected={group === id} className={'nt2-tab' + (group === id ? ' on' : '')} onClick={() => { setGroup(id); setKind(''); }}>
+            <Icon name={icon} size={15} />{label}{n > 0 && <b>{n}</b>}</button>))}
       </div>
+      <div className="toolbar">
+        <div className="seg">
+          <button className={filter === 'unread' ? 'on' : ''} onClick={() => setFilter('unread')}>Unread</button>
+          <button className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>All</button>
+        </div>
+        {(group === 'updates' || group === 'pc') && [['New', 'Shortlisted'], ['Selected', 'Selected'], ['Rejected', 'Rejected'], ['OnHold', 'On hold'], ['Hired', 'Hired']].map(([k, l]) => (
+          <button key={k} className={'chip' + (kind === k ? ' on' : '')} onClick={() => setKind(kind === k ? '' : k)}>{l}{kind === k && <span className="x">×</span>}</button>
+        ))}
+        <input type="search" placeholder="Search candidate, company, stage…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="btn ghost" disabled={!unreadHere.length || (allScope && group === 'all' && !term && !kind)} title={allScope ? 'Choose a PSM in "View as" first' : ''} onClick={markHere}>
+          <Icon name="check" size={16} /> Mark {group === 'all' ? 'all' : 'these'} read</button>
+      </div>
+      {needAction.length > 0 && (
+        <div className="nt2-action">
+          <b>Needs you:</b>
+          {needAction.map((g) => <button key={g.id} type="button" className="chip" onClick={() => { setGroup(g.id); setKind(''); }}><Icon name={g.icon} size={13} />{unreadBy[g.id]} {g.id === 'prep' ? 'to prepare' : 'new task' + (unreadBy[g.id] > 1 ? 's' : '')}</button>)}
+        </div>)}
+      <section className="panel nt2-list">
+        {list.length ? days.map((day) => (
+          <div key={day.label}>
+            <div className="nt2-day">{day.label}</div>
+            {day.rows.map((r) => ('n' in r
+              ? <NoteRow key={r.n.id} n={r.n} open={opener(r.n)} markRead={markRead} />
+              : <ApplyRow key={r.key} items={r.items} open={!!open[r.key]} toggle={() => setOpen((o) => ({ ...o, [r.key]: !o[r.key] }))} markRead={markRead} openHistory={openHistory} />))}
+          </div>
+        )) : <Empty icon="inbox">{filter === 'unread' && !kind && !term ? 'You are all caught up here.' : 'No notifications match.'}</Empty>}
+      </section>
+      <p className="small muted">One notification per real change: a status that stays the same for days is never notified twice.</p>
     </div>
   );
 }
@@ -408,6 +462,12 @@ export function Candidates({ data, openHistory, allScope, filters, setFilters }:
   const set = (p: Partial<Filters>) => setFilters({ ...f, ...p });
   const counts: Record<string, number> = {};
   rows.forEach((r) => { const k = overallOf(r); counts[k] = (counts[k] ?? 0) + 1; });
+  // Hired: everyone found hired in ANY company sheet (every month), each with the company
+  const hires: any[] = data.hires ?? [];
+  counts.Hired = hires.length;
+  const hiredShown = f.overall === 'Hired' ? hires.filter((h) => (!f.company || h.company === f.company)
+    && (!q || [h.name, h.mobile, h.company, h.role, h.psm].join(' ').toLowerCase().includes(q))) : [];
+  const hiredCompanies = f.overall === 'Hired' ? Array.from(new Set(hires.map((h) => h.company).filter(Boolean))).sort() : companies;
   return (
     <>
       <div className="toolbar">
@@ -415,19 +475,37 @@ export function Candidates({ data, openHistory, allScope, filters, setFilters }:
           <Icon name="search" size={16} />
           <input type="search" style={{ width: '100%' }} placeholder="Search name, mobile, company, role, stage…" value={f.q} onChange={(e) => set({ q: e.target.value })} />
         </div>
-        <select value={f.company} onChange={(e) => set({ company: e.target.value })}><option value="">All companies</option>{companies.map((c) => <option key={c}>{c}</option>)}</select>
+        <select value={f.company} onChange={(e) => set({ company: e.target.value })}><option value="">All companies</option>{hiredCompanies.map((c) => <option key={c}>{c}</option>)}</select>
         <select value={f.group} onChange={(e) => set({ group: e.target.value })}><option value="">Any round</option>{Object.keys(GROUPS).map((g) => <option key={g}>{g}</option>)}</select>
         {(f.q || f.company || f.group || f.overall) && <button className="link small" onClick={() => setFilters(NO_FILTERS)}>Clear filters</button>}
       </div>
       <div className="toolbar">
         <button className={'chip' + (!f.overall ? ' on' : '')} onClick={() => set({ overall: '' })}>All <b className="tnum">{rows.length}</b></button>
-        {OVERALL.filter((s) => counts[s]).map((s) => (
+        {OVERALL.filter((s) => counts[s] || (s === 'Hired' && f.overall === 'Hired')).map((s) => (
           <button key={s} className={'chip' + (f.overall === s ? ' on' : '')} onClick={() => set({ overall: f.overall === s ? '' : s })}>
             <i className={OVERALL_CLS[s]} style={{ width: 8, height: 8, borderRadius: '50%', display: 'inline-block' }} />{s} <b className="tnum">{counts[s]}</b>
           </button>
         ))}
-        <span className="spacer small muted">{shown.length} of {rows.length} rows</span>
+        <span className="spacer small muted">{f.overall === 'Hired' ? `${hiredShown.length} hired` : `${shown.length} of ${rows.length} rows`}</span>
       </div>
+      {f.overall === 'Hired' ? (
+        <div className="panel table-wrap">
+          <table>
+            <thead><tr><th>Candidate</th>{allScope && <th>PSM</th>}<th>Hired at</th><th>Role</th><th>Found in</th></tr></thead>
+            <tbody>
+              {hiredShown.map((h, i) => (
+                <tr key={h.mobile + h.company + i} className="click" onClick={() => openHistory(h.mobile)}>
+                  <td><Person name={h.name} sub={showMobile(h.mobile)} /></td>
+                  {allScope && <td>{h.psm || <span className="muted">Unassigned</span>}</td>}
+                  <td><Pill label={h.company || 'Company'} kind="Selected" /></td>
+                  <td className="small">{h.role || <span className="muted">—</span>}</td>
+                  <td className="small muted">{h.tab ? `${h.company} sheet · ${h.tab}` : 'Tracked company sheet'}{h.foundAt ? ` · ${ago(h.foundAt)}` : ''}</td>
+                </tr>))}
+              {!hiredShown.length && <tr><td colSpan={5}><Empty icon="trophy">{hires.length ? 'Nobody hired matches these filters.' : 'No hires found yet. The portal is checking every company sheet in the background and shows them here as soon as it finds one.'}</Empty></td></tr>}
+            </tbody>
+          </table>
+        </div>
+      ) : (
       <div className="panel table-wrap">
         <table>
           <thead><tr><th>Candidate</th>{allScope && <th>PSM</th>}<th>Company</th><th>Current round</th><th>Overall</th><th>Last update</th></tr></thead>
@@ -447,6 +525,7 @@ export function Candidates({ data, openHistory, allScope, filters, setFilters }:
           </tbody>
         </table>
       </div>
+      )}
     </>
   );
 }
