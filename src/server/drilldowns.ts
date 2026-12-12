@@ -24,6 +24,8 @@ const defaultReader: DocReader = async (docId) => {
 };
 let reader = defaultReader;
 const recent = new Map<string, { at: number; doc: Promise<DrillDoc> }>();
+/** A Doc was just changed: read it again next time. */
+export function forgetDoc(id: string) { recent.delete(id); }
 /** Tests only. */
 export function setDocReader(r: DocReader | null) { reader = r ?? defaultReader; recent.clear(); }
 
@@ -83,27 +85,47 @@ export const companyKey = (name: unknown) => cellText(name).toLowerCase().split(
 
 const docIdOf = (link: unknown) => String(link ?? '').match(/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([\w-]{20,})/)?.[1] ?? '';
 
-/** The drill-down Docs of one company. A Doc that another company's rows link more often is a pasting mistake and is left out. */
-async function companyDocIds(company: string): Promise<string[]> {
-  const key = companyKey(company);
-  if (!key) return [];
+/** Every company that has drill-down Docs: the Docs its interview rows link. A Doc that another company's rows link more often is a pasting mistake and is left out. */
+export async function allCompanyDocs(): Promise<Map<string, { name: string; ids: string[]; interviews: number }>> {
   const rows = (await q(`select company_name, fields_json from psm_tracker.prep_rows where present = true order by sheet_row desc`)).rows;
   const uses = new Map<string, Map<string, number>>();
+  const names = new Map<string, Map<string, number>>();
+  const interviews = new Map<string, number>();
   for (const r of rows) {
+    const k = companyKey(r.company_name);
+    if (k) interviews.set(k, (interviews.get(k) ?? 0) + 1);
     let link = '';
     try { link = JSON.parse(r.fields_json || '{}').ddLink ?? ''; } catch { /* ignore */ }
     const id = docIdOf(link);
-    if (!id) continue;
+    if (!id || !k) continue;
     const by = uses.get(id) ?? new Map<string, number>();
-    const k = companyKey(r.company_name);
     by.set(k, (by.get(k) ?? 0) + 1);
     uses.set(id, by);
+    const nm = names.get(k) ?? new Map<string, number>();
+    const shown = cellText(r.company_name).split(/\||\(|\s[-–]|[-–]\s/)[0].trim();
+    nm.set(shown, (nm.get(shown) ?? 0) + 1);
+    names.set(k, nm);
   }
-  return [...uses].filter(([, by]) => by.has(key) && by.get(key)! >= Math.max(...by.values())).map(([id]) => id).slice(0, 6);
+  const out = new Map<string, { name: string; ids: string[]; interviews: number }>();
+  for (const [id, by] of uses) {
+    const top = Math.max(...by.values());
+    for (const [k, n] of by) {
+      if (n < top) continue;
+      const e = out.get(k) ?? { name: [...(names.get(k) ?? [[k, 1]])].sort((a, b) => b[1] - a[1])[0][0], ids: [], interviews: interviews.get(k) ?? 0 };
+      if (e.ids.length < 6) e.ids.push(id);
+      out.set(k, e);
+    }
+  }
+  return out;
 }
 
-async function readCompanyDocs(company: string) {
-  const ids = await companyDocIds(company);
+async function companyDocIds(company: string): Promise<string[]> {
+  const key = companyKey(company);
+  return key ? (await allCompanyDocs()).get(key)?.ids ?? [] : [];
+}
+
+export async function readCompanyDocs(company: string, idsGiven?: string[]) {
+  const ids = idsGiven ?? await companyDocIds(company);
   const results = await Promise.allSettled(ids.map((id) => readDoc(id)));
   const docs: (DrillDoc & { docId: string })[] = [];
   const problems: string[] = [];

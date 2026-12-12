@@ -24,6 +24,9 @@ import * as prep from './prep';
 import * as drill from './drilldowns';
 import * as dayplan from './dayplan';
 import * as crp from './crp';
+import * as pipeline from './pipeline';
+import * as drillview from './drillview';
+import * as collect from './collect';
 import { applicationsPage } from './applications';
 
 export interface ApiRequest {
@@ -117,6 +120,8 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
   }
 
   if (a === 'applications' && !b && m === 'GET') return ok(await applicationsPage(me, { viewAs: req.query.get('viewAs'), month: req.query.get('month') }));
+  if (a === 'mycompanies' && m === 'GET') return ok(await pipeline.myCompanies(me, req.query.get('viewAs')));
+  if (a === 'crp' && b && c === 'pipeline' && m === 'GET') return ok(await pipeline.companyPipeline(decodeURIComponent(b), { force: req.query.get('fresh') === '1' }));
   if (a === 'crp' && m === 'GET') {
     if (!b) return ok(await crp.crpList());
     return ok(await crp.crpDetail(decodeURIComponent(b)));
@@ -128,6 +133,19 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     if (b === 'entries' && c && d === 'delete' && m === 'POST') return ok(await dayplan.deleteEntry(me, decodeURIComponent(c)));
     if (b === 'done' && m === 'POST') return ok(await dayplan.finishDay(me, body));
     if (b === 'retry' && m === 'POST') return ok(await dayplan.retryDay(me));
+    throw notFound();
+  }
+  if (a === 'drilldowns') {
+    if (!b && m === 'GET') return ok(await drillview.drillCompanies());
+    if (b === 'collect') {
+      if (!c && m === 'GET') return ok(await collect.collectList(me, req.query.get('viewAs')));
+      if (c && d === 'draft' && m === 'POST') return ok(await collect.draftFromTranscript(me, decodeURIComponent(c), body));
+      if (c && d === 'create' && m === 'POST') return ok(await collect.createDrilldownTab(me, decodeURIComponent(c), body));
+      throw notFound();
+    }
+    const key = decodeURIComponent(b ?? '');
+    if (key && !c && m === 'GET') return ok(await drillview.drillCompany(key));
+    if (key && c === 'analyse' && m === 'POST') return ok(await drillview.analyseDrilldowns(key, body));
     throw notFound();
   }
   if (a === 'prepdocs' && b && c === 'googledoc' && m === 'POST') return ok(await drill.publishPrepDoc(me, decodeURIComponent(b)));

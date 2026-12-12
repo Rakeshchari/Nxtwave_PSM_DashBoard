@@ -1,0 +1,183 @@
+'use client';
+/** "My companies": the companies of my ISE that are still in the pipeline; click one for the full picture (rounds, batches, Edge / Academy, hires). */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ago, api } from '@/lib/client';
+import { Icon } from './icons';
+import { Empty, Modal, Pill, colorFor, initials, useToast } from './ui';
+
+interface Row { key: string; company: string; role: string; jobId: string; ctc: string; openings: string; month: string; week: string; stage: string; finalStatus: string; ise: string; crm: string; links: Record<string, string> }
+
+const ctcText = (s: string) => (!s || s === '-' ? '—' : /^[\d.\s\-–to]+$/i.test(s) ? `${s.trim()} LPA` : s);
+const LINKS: [string, string, string][] = [['hubspot', 'HubSpot', 'building'], ['jd', 'Job description', 'book'], ['internal', 'Internal sheet', 'sheet'], ['company', 'Company sheet', 'sheet']];
+const FILTERS: [string, string, (r: Row) => boolean][] = [
+  ['pipe', 'In pipeline', (r) => /^(yet to start|interview in progress)$/i.test(r.stage.trim())],
+  ['done', 'Interview done', (r) => /interview done/i.test(r.stage)],
+  ['hold', 'On hold', (r) => /hold/i.test(r.stage)],
+  ['closed', 'Closed', (r) => /closed/i.test(r.stage)],
+  ['all', 'All', () => true],
+];
+const stageKind = (s: string) => (/progress/i.test(s) ? 'InProgress' : /yet/i.test(s) ? 'NotStarted' : /hold/i.test(s) ? 'OnHold' : 'x');
+
+export function MyCompaniesPage({ scopeAs, stamp }: { scopeAs: string; stamp: string }) {
+  const toast = useToast();
+  const [mine, setMine] = useState<{ pcNames: string[]; mine: string[]; ises: { name: string; companies: number }[] } | null>(null);
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [ise, setIse] = useState('');
+  const [filter, setFilter] = useState('pipe');
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState<string | null>(null);
+
+  useEffect(() => { api('GET', `mycompanies${scopeAs ? `?viewAs=${encodeURIComponent(scopeAs)}` : ''}`).then((m) => { setMine(m); setIse((x) => x || m.mine[0] || m.ises[0]?.name || ''); }).catch((e) => toast(e.message, true)); }, [scopeAs, toast]);
+  useEffect(() => { api('GET', 'crp').then((d) => setRows(d.companies)).catch((e) => toast(e.message, true)); }, [stamp, toast]);
+
+  const ofIse = useMemo(() => (rows ?? []).filter((r) => !ise || r.ise.toLowerCase().includes(ise.split(',')[0].trim().toLowerCase())), [rows, ise]);
+  const view = useMemo(() => {
+    const f = FILTERS.find((x) => x[0] === filter)![2], t = q.trim().toLowerCase();
+    return ofIse.filter((r) => f(r) && (!t || `${r.company} ${r.role} ${r.jobId}`.toLowerCase().includes(t)));
+  }, [ofIse, filter, q]);
+  if (!mine || !rows) return <Empty>Loading…</Empty>;
+  const isMine = mine.mine.includes(ise);
+
+  return (
+    <div>
+      <div className="toolbar">
+        <select value={ise} onChange={(e) => setIse(e.target.value)} aria-label="ISE">
+          {mine.mine.length > 0 && <optgroup label="My ISE">{mine.mine.map((n) => <option key={n} value={n}>{n}</option>)}</optgroup>}
+          <optgroup label="Other ISEs">{mine.ises.filter((i) => !mine.mine.includes(i.name)).map((i) => <option key={i.name} value={i.name}>{i.name} ({i.companies})</option>)}</optgroup>
+        </select>
+        <input type="search" placeholder="Search company or role…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <span className="spacer" />
+        <span className="small muted">{view.length} of {ofIse.length} companies</span>
+      </div>
+      <div className="toolbar">
+        {FILTERS.map(([k, label, fn]) => <button key={k} className={'chip' + (filter === k ? ' on' : '')} onClick={() => setFilter(k)}>{label} <b className="tnum">{ofIse.filter(fn).length}</b></button>)}
+      </div>
+      {!mine.mine.length && <div className="alert info" style={{ marginBottom: 12 }}><Icon name="clock" size={16} /><div>No ISE is linked to this account yet, so the first ISE is shown. An admin can link one under Users &amp; access.</div></div>}
+      {!isMine && mine.mine.length > 0 && <div className="small muted" style={{ marginBottom: 8 }}>You are looking at another ISE’s companies.</div>}
+      {!view.length ? <section className="panel"><Empty icon="building">No companies here.</Empty></section> : (
+        <section className="panel">
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Company</th><th>Role</th><th>Stage</th><th>CTC</th><th>Openings</th><th>Month</th></tr></thead>
+              <tbody>
+                {view.map((r) => (
+                  <tr key={r.key} className="click" onClick={() => setOpen(r.key)}>
+                    <td><span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                      <span className="co-logo" style={{ background: colorFor(r.company), width: 30, height: 30, fontSize: 12 }}>{initials(r.company)}</span>
+                      <b style={{ fontWeight: 600 }}>{r.company || '—'}</b></span></td>
+                    <td>{r.role || '—'}</td>
+                    <td><Pill label={r.stage} kind={stageKind(r.stage)} /></td>
+                    <td className="tnum">{ctcText(r.ctc)}</td>
+                    <td className="tnum">{r.openings || '—'}</td>
+                    <td className="small">{[r.month, r.week].filter(Boolean).join(' · ') || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+      {open && <CompanyPopup k={open} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
+const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+const GROUP = (g: string) => (g === 'edge' ? 'Edge' : g === 'academy' ? 'Academy' : g === 'external' ? 'External' : '—');
+
+export function CompanyPopup({ k, onClose }: { k: string; onClose: () => void }) {
+  const toast = useToast();
+  const [d, setD] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const [list, setList] = useState<'' | 'rejected' | 'hired'>('');
+  const load = useCallback((fresh: boolean) => {
+    setBusy(true);
+    api('GET', `crp/${encodeURIComponent(k)}/pipeline${fresh ? '?fresh=1' : ''}`).then(setD).catch((e) => { toast(e.message, true); if (!fresh) onClose(); }).finally(() => setBusy(false));
+  }, [k, onClose, toast]);
+  useEffect(() => { setD(null); load(false); }, [load]);
+
+  const i = d?.info, s = d?.sheet;
+  const tr = (n: number) => s?.rounds.find((r: any) => new RegExp(`^tr ?(round)? ?${n}\\b`, 'i').test(r.name.trim()));
+  const rejectedTotal = s ? s.rejected.length : 0;
+  return (
+    <Modal onClose={onClose}>
+      {!d ? <div style={{ padding: 24 }}><Empty>Reading the company sheet…</Empty></div> : (
+        <div className="crp-detail">
+          <div className="crp-head">
+            <span className="co-logo" style={{ background: colorFor(i.company), width: 44, height: 44 }}>{initials(i.company)}</span>
+            <div style={{ minWidth: 0 }}><h3 style={{ margin: 0 }}>{i.company}</h3><div className="muted">{i.role}{i.jobId ? ` · ${i.jobId}` : ''}</div></div>
+            <span className="spacer" />
+            <Pill label={i.stage} kind={stageKind(i.stage)} />
+          </div>
+          <div className="crp-links">
+            {LINKS.map(([key, label, icon]) => i.links[key]
+              ? <a key={key} className="btn" href={i.links[key]} target="_blank" rel="noreferrer"><Icon name={icon} size={15} /> {label}</a>
+              : <span key={key} className="btn disabled" aria-disabled="true"><Icon name={icon} size={15} /> {label}</span>)}
+          </div>
+
+          <section className="crp-sec"><h4>The job</h4>
+            <div className="crp-grid">
+              {([['CTC', ctcText(i.ctc)], ['Openings', i.openings], ['CRP month', [i.month, i.week].filter(Boolean).join(' · ')], ['Batch', i.batch], ['Pass-out year', i.passOut], ['Job type', i.jobType],
+                ['ISE / CRM', [i.ise, i.crm].filter(Boolean).join(' / ')], ['Final status', i.finalStatus], ['Tech stack', i.tech]] as [string, string][]).filter(([, v]) => v).map(([h, v]) =>
+                <div key={h} className={'crp-item' + (v.length > 70 ? ' wide' : '')}><span>{h}</span><b>{v}</b></div>)}
+            </div>
+          </section>
+
+          {d.error && <div className="alert info" style={{ margin: '14px 0 0' }}><Icon name="clock" size={16} /><div>{d.error}</div></div>}
+          {s && (<>
+            <section className="crp-sec"><h4>Where everyone stands <span className="muted" style={{ textTransform: 'none', letterSpacing: 0 }}>· {s.candidates} candidates on the company sheet</span></h4>
+              <div className="crp-grid">
+                <div className="crp-item"><span>TR1 selects</span><b>{tr(1)?.selected ?? '—'}</b></div>
+                <div className="crp-item"><span>TR2 selects</span><b>{tr(2)?.selected ?? '—'}</b></div>
+                <div className="crp-item"><span>Rejected (any round)</span><b>{rejectedTotal}</b></div>
+                <div className="crp-item"><span>Hired</span><b>{s.hired.length}</b></div>
+                <div className="crp-item"><span>Openings</span><b>{i.openings || '—'}</b></div>
+              </div>
+              <div className="table-wrap" style={{ marginTop: 10 }}>
+                <table><thead><tr><th>Round</th><th>Selected</th><th>Rejected</th><th>No show</th><th>Waiting / other</th></tr></thead>
+                  <tbody>{s.rounds.filter((r: any) => r.selected + r.rejected + r.noShow + r.pending > 0).map((r: any) => (
+                    <tr key={r.name}><td><b style={{ fontWeight: 600 }}>{r.name}</b></td><td className="tnum">{r.selected}</td><td className="tnum">{r.rejected}</td><td className="tnum">{r.noShow || '—'}</td><td className="tnum">{r.pending || '—'}</td></tr>
+                  ))}</tbody></table>
+              </div>
+            </section>
+
+            <section className="crp-sec"><h4>Edge &amp; Academy</h4>
+              <div className="crp-grid">
+                <div className="crp-item"><span>Edge in the process</span><b>{s.inProcess.edge}</b></div>
+                <div className="crp-item"><span>Academy in the process</span><b>{s.inProcess.academy}</b></div>
+                {s.inProcess.external > 0 && <div className="crp-item"><span>External in the process</span><b>{s.inProcess.external}</b></div>}
+                {s.applicants && <div className="crp-item"><span>Edge applied</span><b>{s.applicants.edge}</b></div>}
+                {s.applicants && <div className="crp-item"><span>Academy applied</span><b>{s.applicants.academy}</b></div>}
+              </div>
+              {s.inProcess.unknown > 0 && <div className="small muted" style={{ marginTop: 6 }}>{s.inProcess.unknown} candidate{s.inProcess.unknown === 1 ? '' : 's'} could not be matched to the internal sheet by mobile number.</div>}
+            </section>
+
+            <section className="crp-sec"><h4>Batches</h4>
+              <div className="crp-roles">{s.batches.map((b: any) => <span key={b.name} className="chip">{b.name} · {b.candidates}</span>)}</div>
+            </section>
+
+            <section className="crp-sec"><h4>People</h4>
+              <div className="crp-roles">
+                <button className={'chip' + (list === 'rejected' ? ' on' : '')} onClick={() => setList(list === 'rejected' ? '' : 'rejected')}>Rejected <b>{s.rejected.length}</b></button>
+                <button className={'chip' + (list === 'hired' ? ' on' : '')} onClick={() => setList(list === 'hired' ? '' : 'hired')}>Hired <b>{s.hired.length}</b></button>
+              </div>
+              {list && (
+                <div className="table-wrap" style={{ marginTop: 10, maxHeight: 260, overflow: 'auto' }}>
+                  <table><thead><tr><th>Name</th><th>Batch</th>{list === 'rejected' && <th>Rejected at</th>}<th>Type</th></tr></thead>
+                    <tbody>{(list === 'rejected' ? s.rejected : s.hired).map((p: any, n: number) => (
+                      <tr key={n}><td>{p.name || p.mobile}</td><td className="small">{p.batch}</td>{list === 'rejected' && <td className="small">{p.round}</td>}<td className="small">{GROUP(p.group)}</td></tr>
+                    ))}</tbody></table>
+                </div>
+              )}
+            </section>
+          </>)}
+          {i.remarks && <section className="crp-sec"><h4>Company feedback</h4><div className="crp-item wide"><b>{i.remarks}</b></div></section>}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 14 }}>
+            <button className="btn" onClick={() => load(true)} disabled={busy}><Icon name="refresh" size={14} /> {busy ? 'Reading…' : 'Refresh numbers'}</button>
+            <span className="small muted">{d.checkedAt ? `Numbers read ${ago(d.checkedAt)} from the company sheet (read-only).` : ''}</span>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}

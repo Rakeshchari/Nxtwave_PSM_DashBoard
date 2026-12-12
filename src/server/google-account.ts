@@ -5,7 +5,8 @@
  *  - The admin approves in a Google pop-up (authorization-code flow, redirect "postmessage"); the server swaps
  *    the code for a refresh token using GOOGLE_CLIENT_SECRET. No password is ever seen or stored.
  *  - The refresh token is stored encrypted (AES-256-GCM, key derived from SESSION_SECRET) in the settings table.
- *  - Scopes: spreadsheets, documents.readonly (drill-down Docs; never written), drive.file (only files the
+ *  - Scopes: spreadsheets, documents (reads the drill-down Docs; the only thing ever written there is a NEW tab with a
+ *    candidate's drill-down, never an existing tab), drive.file (only files the
  *    portal itself creates: the prep documents) and openid email to know whose account it is.
  *    In sheets, only the cells a PSM submits are written.
  */
@@ -19,9 +20,9 @@ import { SheetAccessError, columnLetter, type CellWrite, type Tab } from './shee
 
 export interface TypedWrite { row: number; col: number; kind: 'text' | 'date' | 'time'; value: string | number; pattern?: string }
 
-export const WRITER_SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/documents.readonly', 'https://www.googleapis.com/auth/drive.file'];
+export const WRITER_SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/documents', 'https://www.googleapis.com/auth/drive.file'];
 
-interface Stored { email: string; refreshToken: string; connectedAt: string; connectedBy: string; docs?: boolean; drive?: boolean }
+interface Stored { email: string; refreshToken: string; connectedAt: string; connectedBy: string; docs?: boolean; docsEdit?: boolean; drive?: boolean }
 
 function key() { return crypto.createHash('sha256').update('google-writer|' + env.sessionSecret).digest(); }
 function encrypt(text: string) {
@@ -43,9 +44,9 @@ async function load(): Promise<Stored | null> {
   try { return JSON.parse(decrypt(blob)); } catch { return null; } // SESSION_SECRET changed → reconnect
 }
 
-export async function writerAccount(): Promise<{ connected: boolean; email: string; connectedAt: string; connectedBy: string; available: boolean; docs: boolean; drive: boolean }> {
+export async function writerAccount(): Promise<{ connected: boolean; email: string; connectedAt: string; connectedBy: string; available: boolean; docs: boolean; docsEdit: boolean; drive: boolean }> {
   const s = await load();
-  return { connected: !!s, email: s?.email ?? '', connectedAt: s?.connectedAt ?? '', connectedBy: s?.connectedBy ?? '', available: !!(env.googleClientId && env.googleClientSecret), docs: !!s?.docs, drive: !!s?.drive };
+  return { connected: !!s, email: s?.email ?? '', connectedAt: s?.connectedAt ?? '', connectedBy: s?.connectedBy ?? '', available: !!(env.googleClientId && env.googleClientSecret), docs: !!s?.docs, docsEdit: !!s?.docsEdit, drive: !!s?.drive };
 }
 
 async function oauthClient() {
@@ -66,7 +67,7 @@ export async function connectWriter(code: string, by: string) {
   }
   const ticket = await client.verifyIdToken({ idToken: tokens.id_token, audience: env.googleClientId });
   const email = String(ticket.getPayload()?.email ?? '').toLowerCase();
-  const stored: Stored = { email, refreshToken: tokens.refresh_token, connectedAt: formatTimestamp(), connectedBy: by, docs: String(tokens.scope ?? '').includes('auth/documents'), drive: String(tokens.scope ?? '').includes('auth/drive.file') };
+  const stored: Stored = { email, refreshToken: tokens.refresh_token, connectedAt: formatTimestamp(), connectedBy: by, docs: String(tokens.scope ?? '').includes('auth/documents'), docsEdit: /auth\/documents(\s|$)/.test(String(tokens.scope ?? '')), drive: String(tokens.scope ?? '').includes('auth/drive.file') };
   await setSetting(S.GOOGLE_WRITER, encrypt(JSON.stringify(stored)));
   return writerAccount();
 }
@@ -165,6 +166,32 @@ export class AccountSheetWriter {
     return { title: String(data.title ?? 'Drill-downs'), tabs: docTabs(data) };
   }
   /**
+   * Adds ONE new tab to an existing Google Doc and writes a drill-down into it. Existing tabs are never touched.
+   * `lines`: "# Heading" lines become bold headings, "- x" lines become bullets, anything else is plain text.
+   */
+  async addDocTab(docId: string, title: string, lines: string[]): Promise<{ tabId: string; url: string }> {
+    const { google, client } = await oauthClient();
+    client.setCredentials({ refresh_token: this.refreshToken });
+    const docs: any = google.docs({ version: 'v1', auth: client });
+    const fail = (e: any): never => {
+      const code = Number(e?.code ?? e?.response?.status);
+      const msg = String(e?.response?.data?.error?.message ?? e?.response?.data?.error_description ?? e?.message ?? e);
+      if (/insufficient.*scope|SCOPE_INSUFFICIENT|invalid_grant|expired or revoked/i.test(msg)) throw new SheetAccessError(`Connect ${this.accountEmail} again (Settings → Google account → Switch account) and allow editing Google Docs.`);
+      if (/has not been used|is disabled|SERVICE_DISABLED/i.test(msg)) throw new SheetAccessError('Turn on the Google Docs API in the Google Cloud project of the sign-in client, then try again.');
+      if (code === 403 || code === 404) throw new SheetAccessError(`NO_EDIT: ${this.accountEmail} cannot edit this document. Give that account Editor access to it.`);
+      throw new SheetAccessError(`The tab could not be added: ${msg}`);
+    };
+    let tabId = '';
+    try {
+      const made = await docs.documents.batchUpdate({ documentId: docId, requestBody: { requests: [{ addDocumentTab: { tabProperties: { title: title.slice(0, 100) } } }] } });
+      tabId = String(made.data.replies?.[0]?.addDocumentTab?.tabProperties?.tabId ?? '');
+      if (!tabId) throw new Error('Google did not return the new tab.');
+      const plan = docTabPlan(lines, tabId);
+      if (plan.length) await docs.documents.batchUpdate({ documentId: docId, requestBody: { requests: plan } });
+    } catch (e: any) { if (tabId) { throw new SheetAccessError(`The tab "${title}" was added but its text could not be written: ${String(e?.message ?? e).slice(0, 160)}`); } fail(e); }
+    return { tabId, url: `https://docs.google.com/document/d/${docId}/edit?tab=${encodeURIComponent(tabId)}` };
+  }
+  /**
    * Creates a new Google Doc from a Word file in this account's Drive and lets anyone with the link read it.
    * If the organisation forbids public links, it is shared with the organisation instead.
    */
@@ -209,6 +236,21 @@ const blockText = (blocks: any[] = []): string => blocks.map((b) => {
   if (b.table) return (b.table.tableRows ?? []).map((r: any) => (r.tableCells ?? []).map((c: any) => blockText(c.content).trim()).join(' | ')).join('\n') + '\n';
   return '';
 }).join('');
+
+/** Pure: Docs API requests that put the lines into the tab (one insert, then styles on the inserted ranges). */
+export function docTabPlan(lines: string[], tabId: string): any[] {
+  const parsed = lines.map((l) => (/^#\s+/.test(l) ? { kind: 'h', t: l.replace(/^#\s+/, '') } : /^-\s+/.test(l) ? { kind: 'b', t: l.replace(/^-\s+/, '') } : { kind: 'p', t: l }));
+  const text = parsed.map((p) => p.t).join(String.fromCharCode(10)) + String.fromCharCode(10);
+  const reqs: any[] = [{ insertText: { location: { index: 1, tabId }, text } }];
+  let at = 1;
+  for (const p of parsed) {
+    const end = at + p.t.length;
+    if (p.kind === 'h' && p.t) reqs.push({ updateTextStyle: { range: { startIndex: at, endIndex: end, tabId }, textStyle: { bold: true }, fields: 'bold' } });
+    if (p.kind === 'b') reqs.push({ createParagraphBullets: { range: { startIndex: at, endIndex: end, tabId }, bulletPreset: 'BULLET_DISC_CIRCLE_SQUARE' } });
+    at = end + 1;
+  }
+  return reqs;
+}
 
 /** All tabs of a Docs API response, child tabs included, in the order the Doc shows them. */
 export function docTabs(data: any): { id: string; title: string; text: string }[] {

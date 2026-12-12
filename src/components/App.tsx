@@ -15,6 +15,8 @@ import { Tasks } from './Tasks';
 import { PrepPage } from './Prep';
 import { DayPlanPage } from './DayPlan';
 import { AllCompaniesPage } from './AllCompanies';
+import { MyCompaniesPage } from './MyCompanies';
+import { DrilldownsPage } from './Drilldowns';
 import { ApplicationsPage } from './Applications';
 import { Candidates, CompanyTracking, FeedItem, NO_FILTERS, Notifications, Overview, PrepOpener, PrepTable, TaskOpener, type Filters } from './Views';
 
@@ -206,10 +208,12 @@ function Shell() {
     ['notifications', 'Notifications', 'bell', unread || undefined],
     ['tasks', 'Shortlisting tasks', 'target', data?.tasks?.open || undefined],
     ['prep', 'Interview prep', 'clock', data?.prep?.open || undefined],
+    ['drills', 'Drill-downs', 'layers'],
     ['dayplan', 'Day plan', 'pencil'],
     ['candidates', allScope ? 'All candidates' : 'My candidates', 'users'],
     ['pool', isAdmin ? 'Pools' : 'My pool', 'pool'],
     ['applications', 'Applications', 'inbox'],
+    ['mycos', 'My companies', 'target'],
     ['crp', 'All companies', 'sheet'],
     ['companies', 'Companies', 'building'],
     ['preparation', 'Preparation', 'book', data?.overview?.preparation || undefined],
@@ -227,6 +231,8 @@ function Shell() {
     pool: isAdmin ? 'Who owns which candidate (by mobile number)' : 'Add, edit or remove candidates in your pool',
     companies: 'Progress per company and role',
     applications: 'Which candidates applied to which companies this month',
+    drills: 'Every company’s drill-downs — read one, or merge a whole round into one overview',
+    mycos: 'The companies of your ISE that are in the pipeline — open one for every number',
     crp: 'Every company in the Main sheet — the ones ISE updated last come first',
     dayplan: allScope ? 'What each PSM logged today' : 'Log what you worked on today — it goes into your row of the day-plan sheet',
     preparation: 'Cleared a round — prepare them for the next one',
@@ -239,7 +245,7 @@ function Shell() {
   // The top bar only shows what the current page can use: the global candidate search and "view as" are
   // meaningless on the pool and notification pages (they have their own search), on the admin pages, and on tasks.
   const showSearch = ['overview', 'candidates', 'companies', 'preparation'].includes(tab);
-  const showViewAs = isAdmin && ['overview', 'notifications', 'tasks', 'prep', 'dayplan', 'applications', 'candidates', 'companies', 'preparation'].includes(tab);
+  const showViewAs = isAdmin && ['overview', 'notifications', 'tasks', 'prep', 'dayplan', 'applications', 'candidates', 'companies', 'preparation', 'mycos'].includes(tab);
   const viewingAs = psms.find((p) => p.email === viewAs);
   const lastSync = parseIst(data?.lastSyncAt);
   const stale = !lastSync || Date.now() - lastSync.getTime() > 5 * 60_000;
@@ -344,6 +350,8 @@ function Shell() {
               {tab === 'tasks' && <Tasks key={mode + scopeAs} scopeAs={scopeAs} adminView={isAdmin} stamp={data.generatedAt} onChanged={load} openKey={taskKey} setOpenKey={setTaskKey} />}
               {tab === 'prep' && <PrepPage key={mode + scopeAs} scopeAs={scopeAs} adminView={isAdmin} stamp={data.generatedAt} onChanged={load} openKey={prepKey} setOpenKey={setPrepKey} />}
               {tab === 'applications' && <ApplicationsPage key={mode + scopeAs} scopeAs={isAdmin ? scopeAs : me.email} openHistory={setHistory} stamp={data.generatedAt} />}
+              {tab === 'drills' && <DrilldownsPage stamp={data.generatedAt} />}
+              {tab === 'mycos' && <MyCompaniesPage key={mode + scopeAs} scopeAs={isAdmin ? scopeAs : ''} stamp={data.generatedAt} />}
               {tab === 'crp' && <AllCompaniesPage stamp={data.generatedAt} />}
               {tab === 'dayplan' && <DayPlanPage key={mode + scopeAs} scopeAs={scopeAs} adminView={isAdmin} myEmail={me.email} stamp={data.generatedAt} />}
               {tab === 'notifications' && <Notifications data={data} openHistory={setHistory} allScope={allScope} markRead={markRead} />}

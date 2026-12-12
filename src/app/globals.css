@@ -953,3 +953,33 @@ tbody tr:nth-child(n+2) { animation-delay: .02s; } tbody tr:nth-child(n+5) { ani
 .fit-table .person b { white-space: normal; overflow: visible; text-overflow: clip; }
 .fit-table .avatar { width: 30px; height: 30px; }
 @media (max-width: 760px) { .fit-table { table-layout: auto; } }
+
+/* ---- Drill-downs tab */
+.dd-companies { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.dd-co { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); background: var(--card); border-radius: 12px; cursor: pointer; font: inherit; color: inherit; transition: transform .15s, border-color .15s; }
+.dd-co:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.dd-co b { display: block; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd-co small { color: var(--muted); font-size: 12px; }
+.dd-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13.5px; line-height: 1.6; background: var(--card-2); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 12px 0 0; max-height: 60vh; overflow: auto; }
+.dd-page { max-width: 880px; margin: 0 auto; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 28px 34px 30px; }
+.dd-page h2 { margin: 0 0 4px; font-size: 24px; letter-spacing: -.02em; }
+.dd-page h3 { margin: 28px 0 10px; padding-bottom: 6px; border-bottom: 2px solid var(--accent-soft); font-size: 15px; letter-spacing: .02em; text-transform: uppercase; color: var(--accent-2); }
+.dd-page h4 { margin: 14px 0 6px; font-size: 14px; }
+.dd-note { display: flex; gap: 9px; align-items: flex-start; margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--info-soft); color: var(--info-ink); font-size: 12.5px; line-height: 1.5; }
+.dd-note svg { flex: none; margin-top: 2px; }
+.dd-bars { display: grid; gap: 8px; }
+.dd-bar { display: grid; grid-template-columns: 210px 1fr; gap: 4px 12px; align-items: center; font-size: 13px; }
+.dd-bar i { height: 9px; border-radius: 99px; background: var(--neutral-soft); overflow: hidden; }
+.dd-bar i b { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+.dd-bar em { grid-column: 2; font-style: normal; font-size: 11.5px; color: var(--muted); margin-top: -2px; }
+.dd-q { display: flex; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 10px; margin-bottom: 8px; background: var(--card-2); }
+.dd-count { flex: none; min-width: 46px; font-weight: 800; font-size: 17px; color: var(--warn-ink); }
+.dd-count small { font-size: 10.5px; font-weight: 600; color: var(--muted); }
+.dd-var { margin-top: 4px; color: var(--text-2); }
+.dd-cat ol { margin: 0; padding-left: 22px; display: grid; gap: 7px; font-size: 14px; line-height: 1.5; }
+.dd-tag { margin-left: 8px; padding: 1px 8px; border-radius: 99px; background: var(--warn-soft); color: var(--warn-ink); font-size: 11px; font-weight: 650; white-space: nowrap; }
+.dd-rem { margin-bottom: 10px; } .dd-rem pre { white-space: pre-wrap; font: inherit; font-size: 13px; margin: 4px 0 0; padding: 8px 12px; background: var(--card-2); border-radius: 8px; border: 1px solid var(--line); }
+.dd-page footer { margin-top: 24px; padding-top: 10px; border-top: 1px solid var(--line); }
+@media (max-width: 700px) { .dd-page { padding: 18px 16px; } .dd-bar { grid-template-columns: 1fr; } .dd-bar em { grid-column: 1; } }
+@media print { .dd-noprint, .side, .topbar, header.top { display: none !important; } .dd-page { border: 0; max-width: none; padding: 0; } body { background: #fff !important; } }
+.dd-area { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--card-2); color: var(--text); font: inherit; font-size: 13.5px; line-height: 1.55; resize: vertical; }

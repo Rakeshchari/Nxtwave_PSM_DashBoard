@@ -173,10 +173,11 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
         {ga.connected ? (
           <div className="set-chips">
             <Pill label="Connected" kind="Active" /><span className="small muted">{ga.email} · since {fmtDateTime(ga.connectedAt)}</span>
-            <span className={'set-flag' + (ga.docs ? ' on' : '')}>Docs</span><span className={'set-flag' + (ga.drive ? ' on' : '')}>Drive</span>
+            <span className={'set-flag' + (ga.docs ? ' on' : '')}>Docs</span><span className={'set-flag' + (ga.docsEdit ? ' on' : '')} title="Needed to add a drill-down tab from a call transcript">Edit Docs</span><span className={'set-flag' + (ga.drive ? ' on' : '')}>Drive</span>
           </div>) : ga.available
           ? <p className="small muted">Google may show “Google hasn’t verified this app”: choose <b>Advanced → Go to PSM-Dashboard</b>, then tick all the boxes.</p>
           : <p className="small" style={{ color: 'var(--warn-ink)' }}>Not available: the server needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.</p>}
+        {ga.connected && accessOk && !ga.docsEdit && <p className="small" style={{ color: 'var(--warn-ink)' }}>To add drill-down tabs from call transcripts, click <b>Switch account</b>, choose the same account and tick <b>all</b> the boxes (editing Google Docs is new).</p>}
         {ga.connected && !accessOk && <p className="small" style={{ color: 'var(--warn-ink)' }}>Click <b>Switch account</b>, choose the same account and tick all the boxes, so prep documents can be created.</p>}
         {!s.canWrite && <p className="small" style={{ color: 'var(--warn-ink)' }}>The portal cannot write to sheets right now. Updates are saved and written automatically once an account is connected.</p>}
       </Card>

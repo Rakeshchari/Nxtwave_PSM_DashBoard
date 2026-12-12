@@ -406,8 +406,10 @@ export async function cleanSubmission(body: Record<string, unknown>): Promise<Re
   return out;
 }
 
-export async function submitPrep(caller: Caller, key: string, body: Record<string, unknown>, src: SheetSource = sheetSource()) {
-  const t = await loadRow(caller, key);
+/** `trusted`: the caller was already checked by the module that asks (e.g. the company PSM adding a drill-down link). */
+export async function submitPrep(caller: Caller, key: string, body: Record<string, unknown>, src: SheetSource = sheetSource(), opts: { trusted?: boolean } = {}) {
+  const t = opts.trusted ? (await q(`select * from psm_tracker.prep_rows where row_key = $1`, [key])).rows[0] : await loadRow(caller, key);
+  if (!t) throw notFound('Prep row not found.');
   const sub = await cleanSubmission(body);
   let f: Record<string, string> = {};
   try { f = JSON.parse(t.fields_json || '{}'); } catch { /* ignore */ }
@@ -419,6 +421,7 @@ export async function submitPrep(caller: Caller, key: string, body: Record<strin
   if (!Object.keys(changed).length) { // nothing differs from the sheet: done
     await q(`update psm_tracker.prep_rows set write_status = 'WRITTEN', written_at = $2 where row_key = $1`, [key, now]);
   } else await writePrep(key, src);
+  if (opts.trusted) return { write: (await q(`select write_status, write_error from psm_tracker.prep_rows where row_key = $1`, [key])).rows[0] };
   return getPrep(caller, key);
 }
 
