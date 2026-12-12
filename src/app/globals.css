@@ -732,8 +732,9 @@ tbody tr:nth-child(n+2) { animation-delay: .02s; } tbody tr:nth-child(n+5) { ani
   .top-title h1, .top-title .sub, .eyebrow { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .top-right { flex: 0 1 auto; flex-wrap: nowrap; margin-left: auto; min-width: 0; }
   .top-right > * { flex: none; }
-  .top-right .search { flex: 0 1 auto; min-width: 0; }
-  .search input { width: clamp(150px, 16vw, 260px); }
+  /* the box shrinks, and the typed field inside it shrinks with it (it used to spill over the PSM picker) */
+  .top-right .search { flex: 0 1 clamp(150px, 16vw, 260px); min-width: 120px; }
+  .search input { width: 100%; min-width: 0; }
   .top-right select { width: clamp(120px, 12vw, 170px); text-overflow: ellipsis; }
   .live { padding-inline: 9px; }
 }
@@ -944,3 +945,11 @@ tbody tr:nth-child(n+2) { animation-delay: .02s; } tbody tr:nth-child(n+5) { ani
 .nr-name time { font-size: 11px; color: var(--muted); font-weight: 400; }
 @media (hover: none) { .nr-read { opacity: 1; } }
 .alert.good { background: var(--good-soft); color: var(--good-ink); border: 1px solid color-mix(in srgb, var(--good) 35%, var(--line)); display: flex; gap: 10px; align-items: center; padding: 10px 14px; margin-bottom: 12px; }
+
+/* tables that must fit the screen: fixed columns, long text wraps instead of pushing the table wider */
+.fit-table { table-layout: fixed; }
+.fit-table th, .fit-table td { padding: 11px 12px; overflow-wrap: anywhere; }
+.fit-table th { white-space: normal; }
+.fit-table .person b { white-space: normal; overflow: visible; text-overflow: clip; }
+.fit-table .avatar { width: 30px; height: 30px; }
+@media (max-width: 760px) { .fit-table { table-layout: auto; } }

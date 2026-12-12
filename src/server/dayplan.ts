@@ -23,10 +23,11 @@ import { sheetSource, type SheetSource, type Tab } from './sheets';
 import { dateSerial } from './prep';
 import type { Values } from '@/core';
 
-export const KINDS = ['Mock interview', 'Shortlisting', 'Prep call', 'Screening calls', 'RSA', 'Drilldown call', 'Resume / profile review', 'Other'] as const;
+export const KINDS = ['Mock interview', 'Shortlisting', 'Prep call', 'Screening calls', 'RSA', 'Drilldown call', 'Resume / profile review', 'Guidance meet', 'Other'] as const;
 const UNITS: Record<string, [string, string]> = {
   'Mock interview': ['candidate', 'candidates'], 'Prep call': ['candidate', 'candidates'], 'Screening calls': ['call', 'calls'],
   'Drilldown call': ['candidate', 'candidates'], RSA: ['candidate', 'candidates'], 'Resume / profile review': ['candidate', 'candidates'],
+  'Guidance meet': ['candidate', 'candidates'],
 };
 export const DAY_STATUSES = ['Done', 'Partially done', 'Not done'] as const;
 const DATE_PATTERN = 'd"-"mmm"-"yyyy';

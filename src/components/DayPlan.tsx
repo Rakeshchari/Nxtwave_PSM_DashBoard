@@ -10,7 +10,7 @@ const dur = (min: number) => { const h = Math.floor(min / 60), m = min % 60; ret
 const toMin = (t: string) => { const m = /^(\d{1,2}):(\d{2})$/.exec(t); return m ? +m[1] * 60 + +m[2] : null; };
 const nowHM = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const longDay = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-const COUNT_KINDS = ['Mock interview', 'Prep call', 'Screening calls', 'Drilldown call', 'RSA', 'Resume / profile review'];
+const COUNT_KINDS = ['Mock interview', 'Prep call', 'Screening calls', 'Drilldown call', 'RSA', 'Resume / profile review', 'Guidance meet'];
 const pad2 = (n: number) => String(n).padStart(2, '0');
 const HM = (min: number) => { const m = ((min % 1440) + 1440) % 1440; return `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`; };
 

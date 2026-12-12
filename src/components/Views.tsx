@@ -490,7 +490,7 @@ export function Candidates({ data, openHistory, allScope, filters, setFilters }:
       </div>
       {f.overall === 'Hired' ? (
         <div className="panel table-wrap">
-          <table>
+          <table className="fit-table">
             <thead><tr><th>Candidate</th>{allScope && <th>PSM</th>}<th>Hired at</th><th>Role</th><th>Found in</th></tr></thead>
             <tbody>
               {hiredShown.map((h, i) => (
@@ -507,7 +507,8 @@ export function Candidates({ data, openHistory, allScope, filters, setFilters }:
         </div>
       ) : (
       <div className="panel table-wrap">
-        <table>
+        <table className="fit-table">
+          <colgroup>{(allScope ? [25, 11, 24, 18, 12, 10] : [28, 26, 20, 13, 13]).map((w, i) => <col key={i} style={{ width: w + '%' }} />)}</colgroup>
           <thead><tr><th>Candidate</th>{allScope && <th>PSM</th>}<th>Company</th><th>Current round</th><th>Overall</th><th>Last update</th></tr></thead>
           <tbody>
             {shown.map((r, i) => (
