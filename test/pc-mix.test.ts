@@ -7,8 +7,8 @@ import { runSync } from '../src/server/sync';
 import { A, companyA, expectOk, world } from './helpers';
 
 test('products are grouped by the team rule, and each person is counted once', () => {
-  assert.deepEqual(['NXTWAVE_EDGE', 'CCBP_ACADEMY_SMART', '["CCBP_ACADEMY_GENIUS"]', 'CCBP_ACADEMY_EDGE', 'TR1_CLEARED_EDGE_COLLEGE_AND_ACADEMY', 'SOMETHING'].map(groupOf),
-    ['edge', 'academy', 'academy', 'external', 'external', 'external']);
+  assert.deepEqual(['NXTWAVE_EDGE', 'CCBP_ACADEMY_SMART', '["CCBP_ACADEMY_GENIUS"]', 'CCBP_ACADEMY_EDGE', 'CCBP_ACADEMY_SMART_CAREER_PLUS', 'CCBP_ACADEMY_GENIUS_CAREER_PLUS', 'TR1_CLEARED_EDGE_COLLEGE_AND_ACADEMY', 'SOMETHING'].map(groupOf),
+    ['edge', 'academy', 'academy', 'edge', 'academy', 'academy', 'external', 'external']);
   const head = ['User Id', 'Job Id', 'Product', 'Phone Number'];
   const mix = countApplicants([
     { title: 'Applied Users', values: [head, ['u1', 'J1', 'NXTWAVE_EDGE', '9876500001'], ['u2', 'J1', 'CCBP_ACADEMY_SMART', '9876500002'], ['u3', 'J1', 'OTHER', '9876500003'], ['u9', 'J2', 'NXTWAVE_EDGE', '9876500009']] },

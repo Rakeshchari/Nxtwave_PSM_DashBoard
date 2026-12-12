@@ -44,6 +44,7 @@ export function HistoryModal({ mobile, onClose }: { mobile: string; onClose: () 
               <div className="small muted">Owner (PSM)</div><b>{h.candidate.owner || 'Unassigned'}</b>
             </div>
           </div>
+          {h.hired?.length > 0 && <div className="alert good"><Icon name="check" size={18} /><div><b>Hired</b> at {h.hired.map((x: any) => x.company + (x.role ? ` (${x.role})` : '')).join(', ')}</div></div>}
           <div className="cd-wrap"><CandidateInfo source={`pool/mobile/${encodeURIComponent(mobile)}`} compact /></div>
           {h.applied?.map((m: any) => (
             <section key={m.month} className="cd-section">
@@ -67,7 +68,7 @@ export function HistoryModal({ mobile, onClose }: { mobile: string; onClose: () 
                 <div className="app-head">
                   <div><b>{a.company}</b> <span className="muted">{a.role}</span>{a.jobId && <div className="small muted">Job {a.jobId}</div>}</div>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    {!a.present && <span className="tag">no longer in the sheet</span>}<Pill label={a.overall} />
+                    {!a.present && <span className="tag">no longer in the sheet</span>}{a.hired ? <Pill label="Hired" kind="Selected" /> : <Pill label={a.overall} />}
                   </div>
                 </div>
                 <div className="stepper">

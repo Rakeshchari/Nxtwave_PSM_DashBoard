@@ -11,11 +11,11 @@ import { sheetSource } from './sheets';
 const norm = (v: unknown) => cellText(v).toLowerCase().replace(/\s+/g, ' ').trim();
 export type Group = 'edge' | 'academy' | 'external';
 
-/** NXTWAVE_EDGE = Edge; CCBP_ACADEMY_SMART / CCBP_ACADEMY_GENIUS = Academy; anything else = external. */
+/** NXTWAVE_EDGE and CCBP_ACADEMY_EDGE = Edge; CCBP_ACADEMY_SMART / _GENIUS (also the _CAREER_PLUS ones) = Academy; anything else = external. */
 export function groupOf(product: string): Group {
   const p = product.toUpperCase();
-  if (/NXTWAVE_EDGE(?![A-Z_])/.test(p)) return 'edge';
-  if (/CCBP_ACADEMY_(SMART|GENIUS)(?![A-Z_])/.test(p)) return 'academy';
+  if (/NXTWAVE_EDGE(?![A-Z_])/.test(p) || /CCBP_ACADEMY_EDGE(?![A-Z_])/.test(p)) return 'edge';
+  if (/CCBP_ACADEMY_(SMART|GENIUS)(_CAREER_PLUS)?(?![A-Z_])/.test(p)) return 'academy';
   return 'external';
 }
 
@@ -62,7 +62,7 @@ const FRESH_MIN = 10;
 
 export async function applicantMix(sheetId: string, jobId: string): Promise<{ mix: Mix | null; checkedAt: string; error: string }> {
   if (!sheetId) return { mix: null, checkedAt: '', error: 'This task has no internal sheet link.' };
-  const key = `${sheetId}|${jobId}`, now = formatTimestamp();
+  const key = `v2|${sheetId}|${jobId}`, now = formatTimestamp();
   const old = (await q(`select data, checked_at from psm_tracker.applicant_mix where mix_key = $1`, [key])).rows[0];
   const cached = old ? { mix: JSON.parse(String(old.data)) as Mix, checkedAt: String(old.checked_at), error: '' } : null;
   if (cached && (Date.parse(now.replace(' ', 'T')) - Date.parse(cached.checkedAt.replace(' ', 'T'))) / 60_000 < FRESH_MIN) return cached;

@@ -7,7 +7,7 @@ import { Empty, Modal, Person, Pill, useToast } from './ui';
 
 interface Cand {
   id: number; code: string; name: string; mobile: string; email: string; externalId: string; psmEmail: string; psmName: string;
-  active: boolean; notes: string; updatedAt: string; updatedBy: string; applications: number; mobileLocked: boolean; tags: string[]; hasDetails: boolean;
+  active: boolean; notes: string; updatedAt: string; updatedBy: string; applications: number; mobileLocked: boolean; tags: string[]; hasDetails: boolean; hiredAt: string[];
   facets: null | { old: string; resume: boolean; dsaClearance: string; dsaVerdict: string; dsaLevel: string;
     A: { tr1: string; tr2: string }; B: { tr1: string; tr2: string }; C: { tr1: string; tr2: string } };
 }
@@ -73,6 +73,7 @@ export function Pool({ me, psms, openHistory, onChanged }: {
   const [detailFor, setDetailFor] = useState<Cand | null>(null);
   const [flt, setFlt] = useState<PoolFilter>(NO_FILTER);
   const [showFilters, setShowFilters] = useState(false);
+  const [hiredOnly, setHiredOnly] = useState(false);
 
   const load = useCallback(() => {
     api<{ candidates: Cand[] }>('GET', `pool?scope=${encodeURIComponent(scope)}`).then((r) => setRows(r.candidates)).catch((e) => toast(e.message, true));
@@ -86,7 +87,8 @@ export function Pool({ me, psms, openHistory, onChanged }: {
 
   const q = search.trim().toLowerCase();
   const base = (rows ?? []).filter((c) => showRemoved || c.active);
-  const shown = base.filter((c) => (!q || [c.name, c.mobile, c.email, c.code, c.psmName, c.notes, ...c.tags].join(' ').toLowerCase().includes(q)) && passes(c, flt));
+  const hiredCount = base.filter((c) => c.hiredAt?.length).length;
+  const shown = base.filter((c) => (!hiredOnly || c.hiredAt?.length) && (!q || [c.name, c.mobile, c.email, c.code, c.psmName, c.notes, ...c.tags].join(' ').toLowerCase().includes(q)) && passes(c, flt));
   const activeFilters = Object.entries(flt).filter(([, v]) => !!v).length;
   const set = (k: keyof PoolFilter) => (e: any) => setFlt({ ...flt, [k]: k === 'resume' ? e.target.checked : e.target.value });
   const opts = {
@@ -118,6 +120,7 @@ export function Pool({ me, psms, openHistory, onChanged }: {
         <button className={'btn ghost' + (activeFilters ? ' on' : '')} onClick={() => setShowFilters(!showFilters)}>
           <Icon name="filter" size={16} /> Filters{activeFilters ? ` (${activeFilters})` : ''}</button>
         {activeFilters > 0 && <button className="btn ghost sm" onClick={() => setFlt(NO_FILTER)}>Clear filters</button>}
+        <button className={'chip' + (hiredOnly ? ' on' : '')} disabled={!hiredCount && !hiredOnly} title="Candidates marked Hired in a company's sheet" onClick={() => setHiredOnly(!hiredOnly)}>Hired <b className="tnum">{hiredCount}</b></button>
         <label className="small muted"><input type="checkbox" checked={showRemoved} onChange={(e) => setShowRemoved(e.target.checked)} /> show removed</label>
         <span className="spacer small muted">{shown.length === base.length ? `${shown.length} candidate(s)` : `${shown.length} of ${base.length} candidate(s)`}</span>
         <button className="btn" onClick={() => setEditing('new')}><Icon name="plus" size={16} /> Add candidate</button>
@@ -146,7 +149,7 @@ export function Pool({ me, psms, openHistory, onChanged }: {
             <tbody>
               {shown.map((c) => (
                 <tr key={c.id} className={c.active ? '' : 'off'}>
-                  <td><button className="link plain" title="Open details, assessment and tags" onClick={() => setDetailFor(c)}><Person name={c.name} sub={c.active ? c.code : <Pill label="Removed" />} /></button></td>
+                  <td><button className="link plain" title="Open details, assessment and tags" onClick={() => setDetailFor(c)}><Person name={c.name} sub={c.active ? c.code : <Pill label="Removed" />} /></button>{c.hiredAt?.length > 0 && <div style={{ marginTop: 4 }}><Pill label={`Hired · ${c.hiredAt.join(', ')}`} kind="Selected" /></div>}</td>
                   <td><div className="num">{showMobile(c.mobile)}</div><div className="small muted cell-clip" title={c.email || ''}>{c.email || '—'}</div></td>
                   {scope !== 'mine' && <td>{c.psmName || <Pill label="Unassigned" kind="OnHold" />}</td>}
                   <td><div className="tags">{c.tags.length ? c.tags.slice(0, 3).map((t) => <span key={t} className="tag">{t}</span>) : <span className="muted">—</span>}{c.tags.length > 3 ? <span className="small muted">+{c.tags.length - 3}</span> : null}</div></td>

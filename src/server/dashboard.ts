@@ -9,6 +9,7 @@ import { isNoMobile } from '@/core';
 import { q } from './db';
 import { badRequest } from './errors';
 import { ACTIVITY, COMPANY, RULE, SNAPSHOT, SYNC_RUN, fromDb, notificationFromDb, studentFromDb } from './mappers';
+import { hireKey, hiredMap } from './hired';
 import { S, getSetting } from './settings';
 
 async function rules() {
@@ -38,7 +39,7 @@ export async function getDashboard(caller: Caller, viewAs?: string | null) {
   const { taskSummary } = await import('./tasks');
   const { prepSummary } = await import('./prep');
   // all at once: one after another, every query adds its own trip to the database
-  const [stu, snaps, notes, unreadAll, companyRows, syncRows, userRows, ruleRows, tasks, prep, lastSyncAt] = await Promise.all([
+  const [stu, snaps, notes, unreadAll, companyRows, syncRows, userRows, ruleRows, tasks, prep, lastSyncAt, hired] = await Promise.all([
     students(scope),
     scope === null
       ? q(`select * from psm_tracker.snapshots`)
@@ -57,6 +58,7 @@ export async function getDashboard(caller: Caller, viewAs?: string | null) {
     taskSummary(scope),
     prepSummary(scope),
     getSetting(S.LAST_POLL_AT),
+    hiredMap({ scope }),
   ]);
   const companies = companyRows.rows.map((c) => fromDb(COMPANY, c));
   const sync = syncRows ? syncRows.rows.reverse().map((s) => fromDb(SYNC_RUN, s)) : [];
@@ -75,6 +77,10 @@ export async function getDashboard(caller: Caller, viewAs?: string | null) {
   const prepOf = new Map(notes.rows.filter((n) => n.type === 'PREP_ASSIGNED').map((n) => [n.id, String(n.event_id).replace(/^PREP:/, '').replace(/:[^:]*$/, '').replace(/@\d*$/, '')]));
   for (const n of data.notifications) if (prepOf.has(n.id)) n.prepKey = prepOf.get(n.id);
   data.tasks = tasks;
+  // who is hired where (company sheets' Final Status): marked on the candidate rows so the page can filter on it
+  const hiredAt = new Set([...hired].flatMap(([mobile, list]) => list.map((h) => hireKey(mobile, h.company))));
+  for (const r of data.candidates ?? []) r.hired = hiredAt.has(hireKey(String(r.mobile), String(r.company ?? '')));
+  data.hiredCount = hired.size;
   data.prep = prep;
   data.lastSyncAt = lastSyncAt;
   if (isAdmin) {
@@ -127,7 +133,12 @@ export async function getHistory(caller: Caller, mobileInput: string) {
   };
   const history = buildCandidateHistory(t, caller, mobile); // throws "Access denied" if not the caller's candidate
   const { candidateApplications } = await import('./applications');
-  return { ...history, applied: await candidateApplications(mobile) };
+  const hired = (await hiredMap({ mobile })).get(mobile) ?? [];
+  const where = new Set(hired.map((h) => h.company.trim().toLowerCase()));
+  return {
+    ...history, applied: await candidateApplications(mobile), hired,
+    applications: (history.applications ?? []).map((a: any) => ({ ...a, hired: where.has(String(a.company ?? '').trim().toLowerCase()) })),
+  };
 }
 
 /** ids: notification IDs, or 'ALL' (the caller's own). A PSM can never mark another PSM's notification. */

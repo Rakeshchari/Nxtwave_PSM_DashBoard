@@ -9,6 +9,7 @@
  *  - removing keeps the record (tracking stops); adding the same mobile again restores it
  *  - every change is written to pool_audit with before → after
  */
+import { hiredMap } from './hired';
 import { CONFIG, cellText, formatId, formatTimestamp, isNoMobile, normalizeMobile, parseIdNumber, type Caller, type Row } from '@/core';
 import { q, tx, type Q } from './db';
 import { parseCandidateDetails } from './candidate-details';
@@ -96,11 +97,13 @@ export async function listPool(caller: Caller, scope = 'mine') {
       where ${where} order by c.active desc, c.name`, params);
   const tracked = await q(`select mobile, count(*)::int as n from psm_tracker.snapshots group by mobile`);
   const apps = new Map(tracked.rows.map((t) => [t.mobile, t.n]));
+  const hired = await hiredMap();
   return r.rows.map((c) => ({
     id: Number(c.id), code: c.code, name: c.name, mobile: c.mobile, email: c.email ?? '', externalId: c.external_id ?? '',
     psmEmail: c.psm_email ?? '', psmName: c.psm_name ?? '', active: c.active, notes: c.notes ?? '', tags: parseTags(c.tags), hasDetails: !!c.has_details, facets: c.has_details ? facetsOf(parseDetails(c.details)) : null,
     updatedAt: c.updated_at ? new Date(c.updated_at).toISOString() : '', updatedBy: c.updated_by ?? '',
     applications: apps.get(c.mobile) ?? 0, mobileLocked: (apps.get(c.mobile) ?? 0) > 0,
+    hiredAt: (hired.get(c.mobile) ?? []).map((h) => h.company),
   }));
 }
 
