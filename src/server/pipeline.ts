@@ -147,7 +147,7 @@ function groupsOf(tabs: { title: string; values: Values }[], jobId: string): Map
 }
 
 // ------------------------------------------------------------------ the pop-up
-export async function companyPipeline(key: string, opts: { src?: SheetSource; force?: boolean } = {}) {
+export async function companyPipeline(key: string, opts: { src?: SheetSource; force?: boolean; stale?: boolean } = {}) {
   const c = (await q(`select * from psm_tracker.crp_companies where key = $1`, [key])).rows[0];
   if (!c) throw notFound('Company not found.');
   let links: Record<string, string> = {}; try { links = JSON.parse(String(c.links || '{}')); } catch { /* none */ }
@@ -165,7 +165,8 @@ export async function companyPipeline(key: string, opts: { src?: SheetSource; fo
   const old = (await q(`select data, checked_at from psm_tracker.company_stats where stats_key = $1`, [cacheKey])).rows[0];
   const cached = old ? { info, sheet: JSON.parse(String(old.data)), checkedAt: String(old.checked_at), error: '' } : null;
   const ageMin = (t: string) => (Date.parse(now.replace(' ', 'T')) - Date.parse(t.replace(' ', 'T'))) / 60_000;
-  if (cached && !opts.force && ageMin(cached.checkedAt) < FRESH_MIN) return cached;
+  if (cached && !opts.force && opts.stale) return { ...cached, stale: ageMin(cached.checkedAt) >= FRESH_MIN }; // instant: what was saved last, however old
+  if (cached && !opts.force && ageMin(cached.checkedAt) < FRESH_MIN) return { ...cached, stale: false };
   try {
     const src = opts.src ?? await withAccountFallback(sheetSource());
     const tabs: { title: string; values: Values }[] = [];

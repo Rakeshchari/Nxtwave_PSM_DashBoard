@@ -96,9 +96,21 @@ export function CompanyPopup({ k, onClose }: { k: string; onClose: () => void })
   closeRef.current = onClose; toastRef.current = toast;
   const load = useCallback((fresh: boolean) => {
     setBusy(true);
-    api('GET', `crp/${encodeURIComponent(k)}/pipeline${fresh ? '?fresh=1' : ''}`).then(setD).catch((e) => { toastRef.current(e.message, true); if (!fresh) closeRef.current(); }).finally(() => setBusy(false));
+    api('GET', `crp/${encodeURIComponent(k)}/pipeline${fresh ? '?fresh=1' : ''}`).then(setD).catch((e) => { toastRef.current(e.message, true); if (!d0.current) closeRef.current(); }).finally(() => setBusy(false));
   }, [k]);
-  useEffect(() => { setD(null); setBatch(''); load(false); }, [load]);
+  const d0 = useRef<any>(null);
+  d0.current = d;
+  useEffect(() => {
+    // 1. show what was saved last at once  2. update quietly if it is old; the screen never goes blank or jumps while it is read
+    let alive = true;
+    setD(null); setBatch('');
+    api('GET', `crp/${encodeURIComponent(k)}/pipeline?saved=1`).then((r) => {
+      if (!alive) return;
+      setD(r);
+      if (r.stale || !r.sheet) { setBusy(true); api('GET', `crp/${encodeURIComponent(k)}/pipeline`).then((n) => { if (alive && n.sheet) setD(n); else if (alive && !r.sheet) setD(n); }).catch(() => null).finally(() => alive && setBusy(false)); }
+    }).catch((e) => { toastRef.current(e.message, true); closeRef.current(); });
+    return () => { alive = false; };
+  }, [k]);
 
   const i = d?.info, all = d?.sheet;
   const b = all?.batches?.find((x: any) => x.name === batch && x.rounds);
@@ -182,7 +194,7 @@ export function CompanyPopup({ k, onClose }: { k: string; onClose: () => void })
           </>)}
           {i.remarks && <section className="crp-sec"><h4>Company feedback</h4><div className="crp-item wide"><b>{i.remarks}</b></div></section>}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 14 }}>
-            <button className="btn" onClick={() => load(true)} disabled={busy}><Icon name="refresh" size={14} /> {busy ? 'Reading…' : 'Refresh numbers'}</button>
+            <button className="btn" onClick={() => load(true)} disabled={busy}><Icon name="refresh" size={14} /> {busy ? 'Updating…' : 'Refresh numbers'}</button>
             <span className="small muted">{d.checkedAt ? `Numbers read ${ago(d.checkedAt)} from the company sheet (read-only).` : ''}</span>
           </div>
         </div>
