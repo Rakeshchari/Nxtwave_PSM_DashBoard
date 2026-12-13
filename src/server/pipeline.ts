@@ -122,14 +122,16 @@ function groupsOf(tabs: { title: string; values: Values }[], jobId: string): Map
     const head = (tab.values[hr] ?? []).map(norm);
     const find = (re: RegExp) => head.findIndex((h) => re.test(h));
     const C = { mobile: find(/^(phone|mobile)( ?number| ?no)?\b/), job: find(/^job[ _]?id$/), product: find(/^product/), interested: find(/^are you interested/) };
-    if (C.mobile < 0 || C.product < 0) continue;
+    // the Edge Applied tab is the Edge students' Google Form: no Product column, everyone on it is Edge
+    const edgeForm = /\bedge\b.*appl|appl.*\bedge\b/.test(norm(tab.title)) && C.product < 0;
+    if (C.mobile < 0 || (C.product < 0 && !edgeForm)) continue;
     let rows = tab.values.slice(hr + 1).filter(Boolean);
     const mine = jobId && C.job >= 0 ? rows.filter((r) => norm(r[C.job]) === norm(jobId)) : [];
     if (mine.length) rows = mine;
     for (const r of rows) {
       if (/^no\b/i.test(cellText(r[C.interested]))) continue;
       const m = normalizeMobile(cellText(r[C.mobile])).value;
-      const product = cellText(r[C.product]);
+      const product = edgeForm ? 'NXTWAVE_EDGE' : cellText(r[C.product]);
       if (!m || !product) continue;
       const g = groupOf(product);
       if (!out.has(m) || RANK[g] > RANK[out.get(m)!]) out.set(m, g);
@@ -153,7 +155,7 @@ export async function companyPipeline(key: string, opts: { src?: SheetSource; fo
   const companySheet = parseSheetLink(links.company ?? '').id, internalSheet = parseSheetLink(links.internal ?? '').id;
   if (!companySheet) return { info, sheet: null, checkedAt: '', error: 'This company has no company-sheet link in the Main sheet yet.' };
 
-  const cacheKey = `pipe2|${companySheet}|${internalSheet}|${c.job_id}`, now = formatTimestamp();
+  const cacheKey = `pipe3|${companySheet}|${internalSheet}|${c.job_id}`, now = formatTimestamp();
   const old = (await q(`select data, checked_at from psm_tracker.company_stats where stats_key = $1`, [cacheKey])).rows[0];
   const cached = old ? { info, sheet: JSON.parse(String(old.data)), checkedAt: String(old.checked_at), error: '' } : null;
   const ageMin = (t: string) => (Date.parse(now.replace(' ', 'T')) - Date.parse(t.replace(' ', 'T'))) / 60_000;
@@ -167,7 +169,7 @@ export async function companyPipeline(key: string, opts: { src?: SheetSource; fo
     if (internalSheet) {
       try {
         const applied: { title: string; values: Values }[] = [];
-        for (const t of (await src.tabs(internalSheet)).filter((x) => isAppliedTab(x.title))) applied.push({ title: t.title, values: await src.values(internalSheet, t.title) });
+        for (const t of (await src.tabs(internalSheet)).filter((x) => isAppliedTab(x.title) || /\bedge\b.*appl|appl.*\bedge\b/.test(norm(x.title)))) applied.push({ title: t.title, values: await src.values(internalSheet, t.title) });
         groups = groupsOf(applied, String(c.job_id ?? ''));
         const all = [...groups.values()];
         applicants = { edge: all.filter((g) => g === 'edge').length, academy: all.filter((g) => g === 'academy').length, external: all.filter((g) => g === 'external').length, total: all.length };

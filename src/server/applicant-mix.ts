@@ -11,11 +11,11 @@ import { sheetSource } from './sheets';
 const norm = (v: unknown) => cellText(v).toLowerCase().replace(/\s+/g, ' ').trim();
 export type Group = 'edge' | 'academy' | 'external';
 
-/** NXTWAVE_EDGE and CCBP_ACADEMY_EDGE = Edge; CCBP_ACADEMY_SMART / _GENIUS (also the _CAREER_PLUS ones) = Academy; anything else = external. */
+/** NXTWAVE_EDGE = Edge; CCBP_ACADEMY_SMART / _GENIUS (also the _CAREER_PLUS ones), CCBP_ACADEMY_EDGE and the *_CLEARED_EDGE_COLLEGE_AND_(COLLEGE|ACADEMY) products = Academy; anything else = external. */
 export function groupOf(product: string): Group {
   const p = product.toUpperCase();
-  if (/NXTWAVE_EDGE(?![A-Z_])/.test(p) || /CCBP_ACADEMY_EDGE(?![A-Z_])/.test(p)) return 'edge';
-  if (/CCBP_ACADEMY_(SMART|GENIUS)(_CAREER_PLUS)?(?![A-Z_])/.test(p)) return 'academy';
+  if (/NXTWAVE_EDGE(?![A-Z_])/.test(p)) return 'edge';
+  if (/CCBP_ACADEMY_(SMART|GENIUS|EDGE)(_CAREER_PLUS)?(?![A-Z_])/.test(p) || /_CLEARED_EDGE_COLLEGE_AND_(COLLEGE|ACADEMY)(?![A-Z_])/.test(p)) return 'academy';
   return 'external';
 }
 
