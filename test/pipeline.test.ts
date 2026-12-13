@@ -11,12 +11,16 @@ test('verdictOf reads the words people type in a round column', () => {
   assert.equal(verdictOf('No Show'), 'noshow');
   assert.equal(verdictOf('Completed & Waiting for Results'), 'pending');
   assert.equal(verdictOf(''), '');
+  assert.equal(verdictOf('Screening Reject'), 'rejected');
+  assert.equal(verdictOf('Assessment cleared'), 'selected');
+  assert.equal(verdictOf('Did not complete'), 'noshow');
+  assert.equal(verdictOf('Requirement Closed'), 'pending');
 });
 
 const HEAD = ['', 'Full Name', 'Mobile Number', 'Bachelors College Name', 'TR Round 1', 'TR Round 2', 'HR Round', 'Final Status', 'TR1 Recording Link'];
 const ROWS = [HEAD,
   ['', 'A', '9000000001', 'IIT', 'Selected', 'Selected', 'Selected', 'Hired', 'http://x'],
-  ['TR2 CLEARED', 'B', '9000000002', 'NIT', 'Selected', '', '', '', ''],
+  ['', 'B', '9000000002', 'NIT', 'Selected', '', '', '', ''],
   ['', 'C', '9000000003', 'NIT', 'Rejected', '', '', '', ''],
   ['', 'D', '9000000004', 'NIT', 'Selected', 'Rejected', '', '', '']];
 
@@ -27,7 +31,7 @@ test('company tab: rounds, labels, hires and rejects; links are not rounds', () 
   const s = summarise([{ title: 'Batch 1', values: ROWS }], new Map([['9000000001', 'edge'], ['9000000002', 'academy']]));
   const by = (n: string) => s.rounds.find((x) => x.name === n)!;
   assert.deepEqual([by('TR Round 1').selected, by('TR Round 1').rejected], [3, 1]);
-  assert.equal(by('TR Round 2').selected, 2, 'a "TR2 CLEARED" label counts');
+  assert.equal(by('TR Round 2').selected, 1, 'only the round columns count, never a label column');
   assert.equal(by('TR Round 2').rejected, 1);
   assert.equal(s.hired.length, 1);
   assert.deepEqual([s.batches[0].name, s.batches[0].candidates, s.batches[0].hired.length, s.batches[0].rejected.length], ['Batch 1', 4, 1, 2], 'each batch has its own numbers');

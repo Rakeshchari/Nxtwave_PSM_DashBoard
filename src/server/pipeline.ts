@@ -31,7 +31,7 @@ export type Verdict = 'selected' | 'rejected' | 'noshow' | 'pending';
 export function verdictOf(v: string): Verdict | '' {
   const t = norm(v);
   if (!t || t === '-' || t === 'na' || t === 'n/a') return '';
-  if (/no[- ]?show|absent|did not (attend|join)|not attended/.test(t)) return 'noshow';
+  if (/no[- ]?show|absent|did not (attend|join|complete)|not attended/.test(t)) return 'noshow';
   if (/reject|not selected|not cleared|not qualified|not shortlisted|failed|fail\b|screened out|dropped|declined|offer rejected/.test(t)) return 'rejected';
   if (/^(selected|cleared|clear|qualified|passed|pass|shortlisted|hired|joined|placed|offered|offer (released|given|accepted))\b/.test(t) || /\bcleared\b/.test(t)) return 'selected';
   return 'pending';
@@ -57,7 +57,6 @@ export function readCompanyTab(tab: string, values: Values): { people: TabPeople
   const collegeCol = head.findIndex((h) => /^bachelors? college|^college/.test(norm(h)));
   const roundCols = head.map((h, i) => (h && ROUND_HEAD.test(norm(h)) && !NOT_ROUND.test(norm(h)) ? i : -1)).filter((i) => i >= 0);
   if (mobileCol < 0 || !roundCols.length) return null;
-  const labelCols = head.map((h, i) => (!h ? i : -1)).filter((i) => i >= 0 && i < 4);
   const people: TabPeople[] = [];
   for (const row of values.slice(hr + 1)) {
     if (!row) continue;
@@ -65,15 +64,8 @@ export function readCompanyTab(tab: string, values: Values): { people: TabPeople
     const mobile = normalizeMobile(raw).value || (raw.match(/\d{10}/)?.[0] ?? '');
     const name = nameCol >= 0 ? cellText(row[nameCol]) : '';
     if (!mobile && !name) continue;
-    const verdicts = roundCols.map((c) => ({ round: head[c], value: cellText(row[c]), verdict: verdictOf(cellText(row[c])) })).filter((x) => x.verdict) as TabPeople['verdicts'];
-    // some sheets also keep a label column without a header: "TR2 CLEARED", "Assessment Cleared"
-    for (const c of labelCols) {
-      const m = cellText(row[c]).match(/^\s*(tr ?\d|hr|mr|assessment|screening|assignment)\s*(round)?\s*cleared\s*$/i);
-      if (!m) continue;
-      const want = m[1].toLowerCase().replace(/\s+/g, '');
-      const col = roundCols.find((rc) => { const n = norm(head[rc]).replace(/\s+|round/g, ''); return n === want; });
-      if (col !== undefined && !verdicts.some((v) => v.round === head[col])) verdicts.push({ round: head[col], value: cellText(row[c]), verdict: 'selected' });
-    }
+    // a value that just repeats the header is not an answer
+    const verdicts = roundCols.map((c) => ({ round: head[c], value: cellText(row[c]), verdict: norm(row[c]) === norm(head[c]) ? '' : verdictOf(cellText(row[c])) })).filter((x) => x.verdict) as TabPeople['verdicts'];
     people.push({ tab, mobile, name, college: collegeCol >= 0 ? cellText(row[collegeCol]) : '', verdicts, hired: roundCols.some((c) => HIRED.test(cellText(row[c]))) });
   }
   return { people, rounds: roundCols.map((c) => head[c]) };
