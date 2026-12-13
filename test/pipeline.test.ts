@@ -30,6 +30,7 @@ test('company tab: rounds, labels, hires and rejects; links are not rounds', () 
   assert.equal(by('TR Round 2').selected, 2, 'a "TR2 CLEARED" label counts');
   assert.equal(by('TR Round 2').rejected, 1);
   assert.equal(s.hired.length, 1);
+  assert.deepEqual([s.batches[0].name, s.batches[0].candidates, s.batches[0].hired.length, s.batches[0].rejected.length], ['Batch 1', 4, 1, 2], 'each batch has its own numbers');
   assert.deepEqual(s.rejected.map((x) => [x.name, x.round]), [['C', 'TR Round 1'], ['D', 'TR Round 2']]);
   assert.deepEqual([s.inProcess.edge, s.inProcess.academy, s.inProcess.unknown], [1, 1, 2]);
 });

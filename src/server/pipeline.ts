@@ -79,26 +79,12 @@ export function readCompanyTab(tab: string, values: Values): { people: TabPeople
   return { people, rounds: roundCols.map((c) => head[c]) };
 }
 
-/** Pure: merge the tabs of one company sheet into the numbers the pop-up shows. */
-export function summarise(tabs: { title: string; values: Values }[], groups: Map<string, Group>) {
-  const rounds: string[] = [];
+type Person = TabPeople & { batch: string };
+
+/** Pure: the numbers of a set of people (one batch, or the whole sheet). */
+function tally(people: Person[], roundNames: string[], groups: Map<string, Group>) {
   const stat = new Map<string, RoundStat>();
-  const batches: { name: string; candidates: number }[] = [];
-  const seen = new Map<string, TabPeople & { batch: string }>();
-  for (const t of tabs) {
-    const r = readCompanyTab(t.title, t.values);
-    if (!r) continue;
-    r.rounds.forEach((n) => { const k = norm(n); if (!stat.has(k)) { stat.set(k, { name: n, selected: 0, rejected: 0, noShow: 0, pending: 0 }); rounds.push(k); } });
-    let n = 0;
-    for (const p of r.people) {
-      const key = p.mobile || 'n:' + norm(p.name);
-      if (seen.has(key)) continue; // the same person listed in two tabs counts once (first tab wins)
-      seen.set(key, { ...p, batch: t.title });
-      n++;
-    }
-    batches.push({ name: t.title, candidates: n });
-  }
-  const people = [...seen.values()];
+  roundNames.forEach((n) => { if (!stat.has(norm(n))) stat.set(norm(n), { name: n, selected: 0, rejected: 0, noShow: 0, pending: 0 }); });
   for (const p of people) for (const v of p.verdicts) {
     const s = stat.get(norm(v.round));
     if (!s) continue;
@@ -106,19 +92,32 @@ export function summarise(tabs: { title: string; values: Values }[], groups: Map
   }
   const group = (p: TabPeople) => groups.get(p.mobile) ?? 'unknown';
   const count = (g: string) => people.filter((p) => group(p) === g).length;
-  const hired = people.filter((p) => p.hired);
-  const rejected = people.filter((p) => p.verdicts.some((v) => v.verdict === 'rejected') && !p.hired).map((p) => {
-    const last = [...p.verdicts].reverse().find((v) => v.verdict === 'rejected')!;
-    return { name: p.name, mobile: p.mobile, batch: p.batch, round: last.round, group: group(p) };
-  });
   return {
     candidates: people.length,
-    rounds: rounds.map((k) => stat.get(k)!),
-    batches,
+    rounds: [...stat.values()],
     inProcess: { edge: count('edge'), academy: count('academy'), external: count('external'), unknown: count('unknown') },
-    hired: hired.map((p) => ({ name: p.name, mobile: p.mobile, batch: p.batch, group: group(p) })),
-    rejected,
+    hired: people.filter((p) => p.hired).map((p) => ({ name: p.name, mobile: p.mobile, batch: p.batch, group: group(p) })),
+    rejected: people.filter((p) => p.verdicts.some((v) => v.verdict === 'rejected') && !p.hired).map((p) => {
+      const last = [...p.verdicts].reverse().find((v) => v.verdict === 'rejected')!;
+      return { name: p.name, mobile: p.mobile, batch: p.batch, round: last.round, group: group(p) };
+    }),
   };
+}
+
+/** Pure: merge the tabs of one company sheet into the numbers the pop-up shows (whole sheet + one set per batch tab). */
+export function summarise(tabs: { title: string; values: Values }[], groups: Map<string, Group>) {
+  const rounds: string[] = [];
+  const batches: ({ name: string; candidates: number } & Omit<ReturnType<typeof tally>, 'candidates'>)[] = [];
+  const seen = new Map<string, Person>();
+  for (const t of tabs) {
+    const r = readCompanyTab(t.title, t.values);
+    if (!r) continue;
+    r.rounds.forEach((n) => { if (!rounds.some((x) => norm(x) === norm(n))) rounds.push(n); });
+    const mine = r.people.map((p) => ({ ...p, batch: t.title }));
+    for (const p of mine) { const key = p.mobile || 'n:' + norm(p.name); if (!seen.has(key)) seen.set(key, p); } // a person in two tabs counts once overall
+    batches.push({ name: t.title, ...tally(mine, r.rounds, groups) });
+  }
+  return { ...tally([...seen.values()], rounds, groups), batches };
 }
 
 // ------------------------------------------------------------------ Edge / Academy of the internal sheet, per mobile number
@@ -162,7 +161,7 @@ export async function companyPipeline(key: string, opts: { src?: SheetSource; fo
   const companySheet = parseSheetLink(links.company ?? '').id, internalSheet = parseSheetLink(links.internal ?? '').id;
   if (!companySheet) return { info, sheet: null, checkedAt: '', error: 'This company has no company-sheet link in the Main sheet yet.' };
 
-  const cacheKey = `pipe|${companySheet}|${internalSheet}|${c.job_id}`, now = formatTimestamp();
+  const cacheKey = `pipe2|${companySheet}|${internalSheet}|${c.job_id}`, now = formatTimestamp();
   const old = (await q(`select data, checked_at from psm_tracker.company_stats where stats_key = $1`, [cacheKey])).rows[0];
   const cached = old ? { info, sheet: JSON.parse(String(old.data)), checkedAt: String(old.checked_at), error: '' } : null;
   const ageMin = (t: string) => (Date.parse(now.replace(' ', 'T')) - Date.parse(t.replace(' ', 'T'))) / 60_000;

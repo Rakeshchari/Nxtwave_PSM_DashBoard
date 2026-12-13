@@ -1,6 +1,6 @@
 'use client';
 /** "My companies": the companies of my ISE that are still in the pipeline; click one for the full picture (rounds, batches, Edge / Academy, hires). */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ago, api } from '@/lib/client';
 import { Icon } from './icons';
 import { Empty, Modal, Pill, colorFor, initials, useToast } from './ui';
@@ -90,13 +90,19 @@ export function CompanyPopup({ k, onClose }: { k: string; onClose: () => void })
   const [d, setD] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [list, setList] = useState<'' | 'rejected' | 'hired'>('');
+  const [batch, setBatch] = useState('');
+  // the page refreshes every few seconds and hands us new function objects: keep them in refs so the load runs once per company
+  const closeRef = useRef(onClose), toastRef = useRef(toast);
+  closeRef.current = onClose; toastRef.current = toast;
   const load = useCallback((fresh: boolean) => {
     setBusy(true);
-    api('GET', `crp/${encodeURIComponent(k)}/pipeline${fresh ? '?fresh=1' : ''}`).then(setD).catch((e) => { toast(e.message, true); if (!fresh) onClose(); }).finally(() => setBusy(false));
-  }, [k, onClose, toast]);
-  useEffect(() => { setD(null); load(false); }, [load]);
+    api('GET', `crp/${encodeURIComponent(k)}/pipeline${fresh ? '?fresh=1' : ''}`).then(setD).catch((e) => { toastRef.current(e.message, true); if (!fresh) closeRef.current(); }).finally(() => setBusy(false));
+  }, [k]);
+  useEffect(() => { setD(null); setBatch(''); load(false); }, [load]);
 
-  const i = d?.info, s = d?.sheet;
+  const i = d?.info, all = d?.sheet;
+  const b = all?.batches?.find((x: any) => x.name === batch && x.rounds);
+  const s = all && b ? { ...all, ...b, applicants: null } : all; // one batch: its own numbers
   const tr = (n: number) => s?.rounds.find((r: any) => new RegExp(`^tr ?(round)? ?${n}\\b`, 'i').test(r.name.trim()));
   const rejectedTotal = s ? s.rejected.length : 0;
   return (
@@ -125,7 +131,14 @@ export function CompanyPopup({ k, onClose }: { k: string; onClose: () => void })
 
           {d.error && <div className="alert info" style={{ margin: '14px 0 0' }}><Icon name="clock" size={16} /><div>{d.error}</div></div>}
           {s && (<>
-            <section className="crp-sec"><h4>Where everyone stands <span className="muted" style={{ textTransform: 'none', letterSpacing: 0 }}>· {s.candidates} candidates on the company sheet</span></h4>
+            <section className="crp-sec"><h4>Batches</h4>
+              <div className="crp-roles">
+                <button className={'chip' + (!batch ? ' on' : '')} onClick={() => setBatch('')}>All batches · {all.candidates}</button>
+                {all.batches.map((x: any) => <button key={x.name} className={'chip' + (batch === x.name ? ' on' : '')} onClick={() => setBatch(x.name)}>{x.name} · {x.candidates}</button>)}
+              </div>
+            </section>
+
+            <section className="crp-sec"><h4>Where everyone stands <span className="muted" style={{ textTransform: 'none', letterSpacing: 0 }}>· {s.candidates} candidates {b ? `in ${b.name}` : 'on the company sheet'}</span></h4>
               <div className="crp-grid">
                 <div className="crp-item"><span>TR1 selects</span><b>{tr(1)?.selected ?? '—'}</b></div>
                 <div className="crp-item"><span>TR2 selects</span><b>{tr(2)?.selected ?? '—'}</b></div>
@@ -150,10 +163,6 @@ export function CompanyPopup({ k, onClose }: { k: string; onClose: () => void })
                 {s.applicants && <div className="crp-item"><span>Academy applied</span><b>{s.applicants.academy}</b></div>}
               </div>
               {s.inProcess.unknown > 0 && <div className="small muted" style={{ marginTop: 6 }}>{s.inProcess.unknown} candidate{s.inProcess.unknown === 1 ? '' : 's'} could not be matched to the internal sheet by mobile number.</div>}
-            </section>
-
-            <section className="crp-sec"><h4>Batches</h4>
-              <div className="crp-roles">{s.batches.map((b: any) => <span key={b.name} className="chip">{b.name} · {b.candidates}</span>)}</div>
             </section>
 
             <section className="crp-sec"><h4>People</h4>
