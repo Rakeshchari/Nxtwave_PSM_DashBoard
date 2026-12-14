@@ -44,7 +44,7 @@ const MOBILE = /^(phone|mobile)( ?number| ?no)?\b|^contact/;
 
 export interface RoundStat { name: string; selected: number; rejected: number; noShow: number; pending: number }
 export interface TabPeople {
-  tab: string; mobile: string; name: string; college: string; verdicts: { round: string; value: string; verdict: Verdict }[]; hired: boolean;
+  tab: string; mobile: string; email: string; keys: string[]; name: string; college: string; verdicts: { round: string; value: string; verdict: Verdict }[]; hired: boolean;
 }
 
 /** Pure: one company tab → one entry per candidate (null when the tab has no candidate table). */
@@ -54,6 +54,7 @@ export function readCompanyTab(tab: string, values: Values): { people: TabPeople
   const head = (values[hr] ?? []).map((c) => cellText(c).replace(/\s+/g, ' ').trim());
   const mobileCol = head.findIndex((h) => MOBILE.test(norm(h)) && !/alt|parent|guardian|whatsapp/.test(norm(h)));
   const nameCol = head.findIndex((h) => /^(full ?name|name|candidate( name)?)\b/.test(norm(h)));
+  const emailCol = head.findIndex((h) => /^(e-?mail|mail)( ?id)?\b/.test(norm(h)) && !/alt/.test(norm(h)));
   const collegeCol = head.findIndex((h) => /^bachelors? college|^college/.test(norm(h)));
   const roundCols = head.map((h, i) => (h && ROUND_HEAD.test(norm(h)) && !NOT_ROUND.test(norm(h)) ? i : -1)).filter((i) => i >= 0);
   if (mobileCol < 0 || !roundCols.length) return null;
@@ -66,7 +67,10 @@ export function readCompanyTab(tab: string, values: Values): { people: TabPeople
     if (!mobile && !name) continue;
     // a value that just repeats the header is not an answer
     const verdicts = roundCols.map((c) => ({ round: head[c], value: cellText(row[c]), verdict: norm(row[c]) === norm(head[c]) ? '' : verdictOf(cellText(row[c])) })).filter((x) => x.verdict) as TabPeople['verdicts'];
-    people.push({ tab, mobile, name, college: collegeCol >= 0 ? cellText(row[collegeCol]) : '', verdicts, hired: roundCols.some((c) => HIRED.test(cellText(row[c]))) });
+    const email = emailCol >= 0 ? cellText(row[emailCol]).trim().toLowerCase() : '';
+    // a cell may hold two numbers ("8708092140/ 9416250394"): every one of them is a way to find the person
+    const keys = [...new Set([...(raw.replace(/\D+/g, ' ').match(/\d{10,12}/g) ?? []).map((d) => d.slice(-10)), mobile, email ? 'e:' + email : ''].filter(Boolean))];
+    people.push({ tab, mobile, email, keys, name, college: collegeCol >= 0 ? cellText(row[collegeCol]) : '', verdicts, hired: roundCols.some((c) => HIRED.test(cellText(row[c]))) });
   }
   return { people, rounds: roundCols.map((c) => head[c]) };
 }
@@ -74,7 +78,7 @@ export function readCompanyTab(tab: string, values: Values): { people: TabPeople
 type Person = TabPeople & { batch: string };
 
 /** Pure: the numbers of a set of people (one batch, or the whole sheet). */
-function tally(people: Person[], roundNames: string[], groups: Map<string, Group>) {
+function tally(people: Person[], roundNames: string[], groups: Map<string, string>) {
   const stat = new Map<string, RoundStat>();
   roundNames.forEach((n) => { if (!stat.has(norm(n))) stat.set(norm(n), { name: n, selected: 0, rejected: 0, noShow: 0, pending: 0 }); });
   for (const p of people) for (const v of p.verdicts) {
@@ -82,12 +86,12 @@ function tally(people: Person[], roundNames: string[], groups: Map<string, Group
     if (!s) continue;
     if (v.verdict === 'selected') s.selected++; else if (v.verdict === 'rejected') s.rejected++; else if (v.verdict === 'noshow') s.noShow++; else s.pending++;
   }
-  const group = (p: TabPeople) => groups.get(p.mobile) ?? 'unknown';
+  const group = (p: TabPeople): string => { for (const k of p.keys) { const g = groups.get(k); if (g) return g; } return 'unknown'; };
   const count = (g: string) => people.filter((p) => group(p) === g).length;
   return {
     candidates: people.length,
     rounds: [...stat.values()],
-    inProcess: { edge: count('edge'), academy: count('academy'), external: count('external'), unknown: count('unknown') },
+    inProcess: { edge: count('edge'), academy: count('academy'), launchpad: count('launchpad'), external: count('external'), unknown: count('unknown') },
     hired: people.filter((p) => p.hired).map((p) => ({ name: p.name, mobile: p.mobile, batch: p.batch, group: group(p) })),
     rejected: people.filter((p) => p.verdicts.some((v) => v.verdict === 'rejected') && !p.hired).map((p) => {
       const last = [...p.verdicts].reverse().find((v) => v.verdict === 'rejected')!;
@@ -97,7 +101,7 @@ function tally(people: Person[], roundNames: string[], groups: Map<string, Group
 }
 
 /** Pure: merge the tabs of one company sheet into the numbers the pop-up shows (whole sheet + one set per batch tab). */
-export function summarise(tabs: { title: string; values: Values }[], groups: Map<string, Group>) {
+export function summarise(tabs: { title: string; values: Values }[], groups: Map<string, string>) {
   const rounds: string[] = [];
   const batches: ({ name: string; candidates: number } & Omit<ReturnType<typeof tally>, 'candidates'>)[] = [];
   const seen = new Map<string, Person>();
@@ -112,32 +116,55 @@ export function summarise(tabs: { title: string; values: Values }[], groups: Map
   return { ...tally([...seen.values()], rounds, groups), batches };
 }
 
-// ------------------------------------------------------------------ Edge / Academy of the internal sheet, per mobile number
-function groupsOf(tabs: { title: string; values: Values }[], jobId: string): Map<string, Group> {
-  const out = new Map<string, Group>();
-  const RANK: Record<Group, number> = { edge: 3, academy: 2, external: 1 };
+// ------------------------------------------------------------------ Edge / Academy / Launchpad of the internal sheet, per person
+export type PGroup = Group | 'launchpad';
+const PRANK: Record<PGroup, number> = { launchpad: 4, edge: 3, academy: 2, external: 1 };
+const LAUNCHPAD_TAB = /launch ?-?pad/, EDGE_FORM_TAB = /\bedge\b.*appl|appl.*\bedge\b/, ELIGIBLE_TAB = /^eligible (students?|users?)$/;
+export const isPeopleTab = (title: string) => isAppliedTab(title) || LAUNCHPAD_TAB.test(norm(title)) || EDGE_FORM_TAB.test(norm(title)) || ELIGIBLE_TAB.test(norm(title));
+
+interface Entry { g: PGroup; applied: boolean }
+/**
+ * Pure: who is Edge / Academy / Launchpad, from the internal sheet's tabs (Applied Users, Edge Applied, Launchpad Applied, Eligible Students).
+ * Every mobile number of a row (also the alternate one) and the e-mail find the person. A Launchpad applicant is Launchpad only.
+ * `lookup` is for matching the company sheet; `applied` counts only people who really applied.
+ */
+export function groupsOf(tabs: { title: string; values: Values }[], jobId: string) {
+  const lookup = new Map<string, Entry>(), all = new Set<Entry>();
   for (const tab of tabs) {
-    const hr = tab.values.slice(0, 6).findIndex((r) => (r ?? []).some((c) => /^(phone|mobile)( ?number| ?no)?\b/.test(norm(c)) || /^user[ _]?id$/.test(norm(c))));
+    const title = norm(tab.title);
+    const launchpad = LAUNCHPAD_TAB.test(title), edgeForm = !launchpad && EDGE_FORM_TAB.test(title) && !isAppliedTab(tab.title), eligible = ELIGIBLE_TAB.test(title);
+    const hr = tab.values.slice(0, 6).findIndex((r) => (r ?? []).some((c) => /(mobile|phone)/.test(norm(c))));
     if (hr < 0) continue;
-    const head = (tab.values[hr] ?? []).map(norm);
+    const head = (tab.values[hr] ?? []).map((c) => norm(c).replace(/_/g, ' '));
+    const phones = head.map((h, i) => (/(mobile|phone)/.test(h) ? i : -1)).filter((i) => i >= 0);
     const find = (re: RegExp) => head.findIndex((h) => re.test(h));
-    const C = { mobile: find(/^(phone|mobile)( ?number| ?no)?\b/), job: find(/^job[ _]?id$/), product: find(/^product/), interested: find(/^are you interested/) };
-    // the Edge Applied tab is the Edge students' Google Form: no Product column, everyone on it is Edge
-    const edgeForm = /\bedge\b.*appl|appl.*\bedge\b/.test(norm(tab.title)) && C.product < 0;
-    if (C.mobile < 0 || (C.product < 0 && !edgeForm)) continue;
+    const C = { email: find(/^(e-?mail|mail)( ?id)?\b/), job: find(/^job[ _]?id$/), product: find(/^product/), interested: find(/^are you interested/) };
+    if (C.product < 0 && !launchpad && !edgeForm) continue;
     let rows = tab.values.slice(hr + 1).filter(Boolean);
     const mine = jobId && C.job >= 0 ? rows.filter((r) => norm(r[C.job]) === norm(jobId)) : [];
     if (mine.length) rows = mine;
     for (const r of rows) {
       if (/^no\b/i.test(cellText(r[C.interested]))) continue;
-      const m = normalizeMobile(cellText(r[C.mobile])).value;
-      const product = edgeForm ? 'NXTWAVE_EDGE' : cellText(r[C.product]);
-      if (!m || !product) continue;
-      const g = groupOf(product);
-      if (!out.has(m) || RANK[g] > RANK[out.get(m)!]) out.set(m, g);
+      const g: PGroup | null = launchpad ? 'launchpad' : edgeForm ? 'edge' : (cellText(r[C.product]) ? groupOf(cellText(r[C.product])) : null);
+      if (!g) continue;
+      const keys = new Set<string>();
+      for (const i of phones) { const m = normalizeMobile(cellText(r[i])).value; if (m) keys.add(m); }
+      if (C.email >= 0 && cellText(r[C.email]).includes('@')) keys.add('e:' + cellText(r[C.email]).trim().toLowerCase());
+      if (!keys.size) continue;
+      const found = [...keys].map((k) => lookup.get(k)).find(Boolean);
+      const e: Entry = found ?? { g, applied: !eligible };
+      if (found) {
+        // people who applied beat people who are only eligible; then Launchpad > Edge > Academy > external
+        if ((!eligible && !found.applied) || (!eligible === found.applied && PRANK[g] > PRANK[found.g])) { found.g = g; found.applied = found.applied || !eligible; }
+      }
+      const ent = found ?? e;
+      all.add(ent);
+      keys.forEach((k) => { if (!lookup.has(k)) lookup.set(k, ent); });
     }
   }
-  return out;
+  const applied = [...all].filter((e) => e.applied);
+  const n = (g: PGroup) => applied.filter((e) => e.g === g).length;
+  return { groups: new Map([...lookup].map(([k, e]) => [k, e.g] as [string, string])), applicants: { edge: n('edge'), academy: n('academy'), launchpad: n('launchpad'), external: n('external'), total: applied.length } };
 }
 
 // ------------------------------------------------------------------ the pop-up
@@ -155,7 +182,7 @@ export async function companyPipeline(key: string, opts: { src?: SheetSource; fo
   const companySheet = parseSheetLink(links.company ?? '').id, internalSheet = parseSheetLink(links.internal ?? '').id;
   if (!companySheet) return { info, sheet: null, checkedAt: '', error: 'This company has no company-sheet link in the Main sheet yet.' };
 
-  const cacheKey = `pipe4|${companySheet}|${internalSheet}|${c.job_id}`, now = formatTimestamp();
+  const cacheKey = `pipe5|${companySheet}|${internalSheet}|${c.job_id}`, now = formatTimestamp();
   const old = (await q(`select data, checked_at from psm_tracker.company_stats where stats_key = $1`, [cacheKey])).rows[0];
   const cached = old ? { info, sheet: JSON.parse(String(old.data)), checkedAt: String(old.checked_at), error: '' } : null;
   const ageMin = (t: string) => (Date.parse(now.replace(' ', 'T')) - Date.parse(t.replace(' ', 'T'))) / 60_000;
@@ -165,17 +192,16 @@ export async function companyPipeline(key: string, opts: { src?: SheetSource; fo
     const src = opts.src ?? await withAccountFallback(sheetSource());
     const tabs: { title: string; values: Values }[] = [];
     for (const t of (await src.tabs(companySheet)).slice(0, 12)) tabs.push({ title: t.title, values: await src.values(companySheet, t.title) });
-    let groups = new Map<string, Group>(), applicants: { edge: number; academy: number; external: number; total: number } | null = null;
+    let groups = new Map<string, string>(), applicants: { edge: number; academy: number; launchpad: number; external: number; total: number } | null = null, matchError = '';
     if (internalSheet) {
       try {
         const applied: { title: string; values: Values }[] = [];
-        for (const t of (await src.tabs(internalSheet)).filter((x) => isAppliedTab(x.title) || /\bedge\b.*appl|appl.*\bedge\b/.test(norm(x.title)))) applied.push({ title: t.title, values: await src.values(internalSheet, t.title) });
-        groups = groupsOf(applied, String(c.job_id ?? ''));
-        const all = [...groups.values()];
-        applicants = { edge: all.filter((g) => g === 'edge').length, academy: all.filter((g) => g === 'academy').length, external: all.filter((g) => g === 'external').length, total: all.length };
-      } catch { /* the internal sheet is optional here */ }
+        for (const t of (await src.tabs(internalSheet)).filter((x) => isPeopleTab(x.title))) applied.push({ title: t.title, values: await src.values(internalSheet, t.title) });
+        const r = groupsOf(applied, String(c.job_id ?? ''));
+        groups = r.groups; applicants = r.applicants;
+      } catch (e: any) { matchError = String(e?.message ?? e).slice(0, 160); /* the internal sheet is optional here */ }
     }
-    const sheet = { ...summarise(tabs, groups), applicants };
+    const sheet = { ...summarise(tabs, groups), applicants, matchError };
     await q(`insert into psm_tracker.company_stats (stats_key, data, checked_at) values ($1,$2,$3)
              on conflict (stats_key) do update set data = excluded.data, checked_at = excluded.checked_at`, [cacheKey, JSON.stringify(sheet), now]);
     return { info, sheet, checkedAt: now, error: '' };

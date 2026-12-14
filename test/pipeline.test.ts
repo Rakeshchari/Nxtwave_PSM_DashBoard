@@ -1,7 +1,7 @@
 /** "My companies": which companies are mine, and the numbers read from a company sheet (never written). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { companyPipeline, readCompanyTab, summarise, verdictOf } from '../src/server/pipeline';
+import { companyPipeline, groupsOf, readCompanyTab, summarise, verdictOf } from '../src/server/pipeline';
 import { expectOk, world } from './helpers';
 
 test('verdictOf reads the words people type in a round column', () => {
@@ -54,4 +54,20 @@ test('companyPipeline reads the sheets, caches, and never writes; my ISE comes f
   const b = await companyPipeline('k1', { src: w.src });
   assert.equal(b.checkedAt, a.checkedAt, 'served from the cache');
   assert.equal(w.src.writes.length, 0);
+});
+
+test('groupsOf: Launchpad is Launchpad only; Edge form, Eligible Students, alternate number and e-mail all find the person', () => {
+  const tabs = [
+    { title: 'Applied Users', values: [['Job Id', 'Product', 'Phone Number', 'Email'], ['J1', 'CCBP_ACADEMY_EDGE', '9000000001', 'a@x.com'], ['J1', 'NXTWAVE_EDGE', '9000000002', 'b@x.com']] },
+    { title: 'Edge Applied', values: [['Your Name', 'Mobile Number 👉 10 digit', 'Mail ID', 'Alternate Mobile Number', 'Are you interested in this company opportunity?'], ['E', '9000000003', 'c@x.com', '9000000013', 'Yes'], ['F', '9000000004', 'd@x.com', '', 'No']] },
+    { title: 'Launchpad Applied', values: [['Your Name', 'Mobile Number', 'Mail ID'], ['L', '9000000002', 'b@x.com']] },
+    { title: 'Eligible Students', values: [['user_id', 'mobile_number', 'alternate_mobile_number', 'email', 'product'], ['u', '9000000005', '', 'e@x.com', 'CCBP_ACADEMY_SMART']] },
+  ];
+  const r = groupsOf(tabs, 'J1');
+  assert.equal(r.groups.get('9000000001'), 'academy');   // CCBP_ACADEMY_EDGE is Academy
+  assert.equal(r.groups.get('9000000002'), 'launchpad'); // Edge product + Launchpad tab = Launchpad only
+  assert.equal(r.groups.get('9000000013'), 'edge');      // alternate number
+  assert.equal(r.groups.get('e:d@x.com'), undefined);    // answered "No"
+  assert.equal(r.groups.get('e:e@x.com'), 'academy');    // eligible students, found by e-mail
+  assert.deepEqual(r.applicants, { edge: 1, academy: 1, launchpad: 1, external: 0, total: 3 }); // eligible-only people did not apply
 });

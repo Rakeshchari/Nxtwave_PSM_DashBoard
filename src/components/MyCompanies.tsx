@@ -83,7 +83,7 @@ export function MyCompaniesPage({ scopeAs, stamp }: { scopeAs: string; stamp: st
 }
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
-const GROUP = (g: string) => (g === 'edge' ? 'Edge' : g === 'academy' ? 'Academy' : g === 'external' ? 'External' : '—');
+const GROUP = (g: string) => (g === 'edge' ? 'Edge' : g === 'academy' ? 'Academy' : g === 'launchpad' ? 'Launchpad' : g === 'external' ? 'External' : 'Not in internal sheet');
 
 export function CompanyPopup({ k, onClose }: { k: string; onClose: () => void }) {
   const toast = useToast();
@@ -168,13 +168,22 @@ export function CompanyPopup({ k, onClose }: { k: string; onClose: () => void })
 
             <section className="crp-sec"><h4>Edge &amp; Academy</h4>
               <div className="crp-grid">
-                <div className="crp-item"><span>Edge in the process</span><b>{s.inProcess.edge}</b></div>
-                <div className="crp-item"><span>Academy in the process</span><b>{s.inProcess.academy}</b></div>
-                {s.inProcess.external > 0 && <div className="crp-item"><span>External in the process</span><b>{s.inProcess.external}</b></div>}
-                {s.applicants && <div className="crp-item"><span>Edge applied</span><b>{s.applicants.edge}</b></div>}
-                {s.applicants && <div className="crp-item"><span>Academy applied</span><b>{s.applicants.academy}</b></div>}
+                <div className="crp-item"><span>Total Edge candidates</span><b>{s.inProcess.edge}</b></div>
+                <div className="crp-item"><span>Total Academy candidates</span><b>{s.inProcess.academy}</b></div>
+                {(s.inProcess.launchpad > 0 || s.applicants?.launchpad > 0) && <div className="crp-item"><span>Total Launchpad candidates</span><b>{s.inProcess.launchpad ?? 0}</b></div>}
+                {s.inProcess.external > 0 && <div className="crp-item"><span>Other products</span><b>{s.inProcess.external}</b></div>}
+                {s.inProcess.unknown > 0 && <div className="crp-item"><span>Not in the internal sheet</span><b>{s.inProcess.unknown}</b></div>}
               </div>
-              {s.inProcess.unknown > 0 && <div className="small muted" style={{ marginTop: 6 }}>{s.inProcess.unknown} candidate{s.inProcess.unknown === 1 ? '' : 's'} could not be matched to the internal sheet by mobile number.</div>}
+              <div className="small muted" style={{ marginTop: 6 }}>Candidates of the company sheet{b ? ' (this batch)' : ''}, matched by mobile number or e-mail with the internal sheet&apos;s Applied Users, Edge Applied, Launchpad Applied and Eligible Students tabs. A Launchpad applicant is counted as Launchpad only.</div>
+              {s.applicants && <>
+                <div className="small muted" style={{ marginTop: 10 }}>Everyone who applied to this company (internal sheet)</div>
+                <div className="crp-grid" style={{ marginTop: 6 }}>
+                  <div className="crp-item"><span>Edge applied</span><b>{s.applicants.edge}</b></div>
+                  <div className="crp-item"><span>Academy applied</span><b>{s.applicants.academy}</b></div>
+                  {s.applicants.launchpad > 0 && <div className="crp-item"><span>Launchpad applied</span><b>{s.applicants.launchpad}</b></div>}
+                </div>
+              </>}
+              {s.matchError && <div className="small" style={{ marginTop: 6, color: 'var(--warn, #e0a030)' }}>The internal sheet could not be read, so these are not matched: {s.matchError}</div>}
             </section>
 
             <section className="crp-sec"><h4>People</h4>
