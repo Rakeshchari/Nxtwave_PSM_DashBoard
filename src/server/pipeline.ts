@@ -155,7 +155,7 @@ export async function companyPipeline(key: string, opts: { src?: SheetSource; fo
   const companySheet = parseSheetLink(links.company ?? '').id, internalSheet = parseSheetLink(links.internal ?? '').id;
   if (!companySheet) return { info, sheet: null, checkedAt: '', error: 'This company has no company-sheet link in the Main sheet yet.' };
 
-  const cacheKey = `pipe3|${companySheet}|${internalSheet}|${c.job_id}`, now = formatTimestamp();
+  const cacheKey = `pipe4|${companySheet}|${internalSheet}|${c.job_id}`, now = formatTimestamp();
   const old = (await q(`select data, checked_at from psm_tracker.company_stats where stats_key = $1`, [cacheKey])).rows[0];
   const cached = old ? { info, sheet: JSON.parse(String(old.data)), checkedAt: String(old.checked_at), error: '' } : null;
   const ageMin = (t: string) => (Date.parse(now.replace(' ', 'T')) - Date.parse(t.replace(' ', 'T'))) / 60_000;
