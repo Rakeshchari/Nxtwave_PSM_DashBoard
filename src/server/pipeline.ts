@@ -15,6 +15,14 @@ import { sheetSource, type SheetSource } from './sheets';
 
 const norm = (v: unknown) => cellText(v).toLowerCase().replace(/\s+/g, ' ').trim();
 const FRESH_MIN = 10;
+const IN_PIPELINE = /^(yet to start|interview in progress)$/i;
+
+/** The saved-numbers key of a company: its company sheet, internal sheet and job. '' when it has no company sheet. */
+function pipeKey(c: { links?: unknown; job_id?: unknown }) {
+  let links: Record<string, string> = {}; try { links = JSON.parse(String(c.links || '{}')); } catch { /* none */ }
+  const company = parseSheetLink(links.company ?? '').id, internal = parseSheetLink(links.internal ?? '').id;
+  return company ? `pipe5|${company}|${internal}|${c.job_id}` : '';
+}
 
 // ------------------------------------------------------------------ which companies are mine
 export async function myCompanies(caller: Caller, viewAs?: string | null) {
@@ -182,7 +190,7 @@ export async function companyPipeline(key: string, opts: { src?: SheetSource; fo
   const companySheet = parseSheetLink(links.company ?? '').id, internalSheet = parseSheetLink(links.internal ?? '').id;
   if (!companySheet) return { info, sheet: null, checkedAt: '', error: 'This company has no company-sheet link in the Main sheet yet.' };
 
-  const cacheKey = `pipe5|${companySheet}|${internalSheet}|${c.job_id}`, now = formatTimestamp();
+  const cacheKey = pipeKey(c), now = formatTimestamp();
   const old = (await q(`select data, checked_at from psm_tracker.company_stats where stats_key = $1`, [cacheKey])).rows[0];
   const cached = old ? { info, sheet: JSON.parse(String(old.data)), checkedAt: String(old.checked_at), error: '' } : null;
   const ageMin = (t: string) => (Date.parse(now.replace(' ', 'T')) - Date.parse(t.replace(' ', 'T'))) / 60_000;
@@ -190,22 +198,80 @@ export async function companyPipeline(key: string, opts: { src?: SheetSource; fo
   if (cached && !opts.force && ageMin(cached.checkedAt) < FRESH_MIN) return { ...cached, stale: false };
   try {
     const src = opts.src ?? await withAccountFallback(sheetSource());
-    const tabs: { title: string; values: Values }[] = [];
-    for (const t of (await src.tabs(companySheet)).slice(0, 12)) tabs.push({ title: t.title, values: await src.values(companySheet, t.title) });
+    // company tabs and internal sheet tabs are read side by side (a big company used to take half a minute one after the other)
+    const readAll = async (id: string, keep: (title: string) => boolean, limit: number) =>
+      Promise.all((await src.tabs(id)).filter((t) => keep(t.title)).slice(0, limit).map(async (t) => ({ title: t.title, values: await src.values(id, t.title) })));
     let groups = new Map<string, string>(), applicants: { edge: number; academy: number; launchpad: number; external: number; total: number } | null = null, matchError = '';
-    if (internalSheet) {
-      try {
-        const applied: { title: string; values: Values }[] = [];
-        for (const t of (await src.tabs(internalSheet)).filter((x) => isPeopleTab(x.title))) applied.push({ title: t.title, values: await src.values(internalSheet, t.title) });
-        const r = groupsOf(applied, String(c.job_id ?? ''));
-        groups = r.groups; applicants = r.applicants;
-      } catch (e: any) { matchError = String(e?.message ?? e).slice(0, 160); /* the internal sheet is optional here */ }
-    }
-    const sheet = { ...summarise(tabs, groups), applicants, matchError };
+    const internalRead = internalSheet ? readAll(internalSheet, isPeopleTab, 8).catch((e: any) => { matchError = String(e?.message ?? e).slice(0, 160); return null; }) : Promise.resolve(null); // the internal sheet is optional here
+    const tabs: { title: string; values: Values }[] = await readAll(companySheet, () => true, 12);
+    const applied = await internalRead;
+    if (applied) { const r = groupsOf(applied, String(c.job_id ?? '')); groups = r.groups; applicants = r.applicants; }
+    const modOf = async (id: string) => (id ? await src.modifiedAt(id).catch(() => '') : '');
+    const srcMod = { company: await modOf(companySheet), internal: await modOf(internalSheet) }; // lets the background refresh see what changed
+    const sheet = { ...summarise(tabs, groups), applicants, matchError, srcMod };
     await q(`insert into psm_tracker.company_stats (stats_key, data, checked_at) values ($1,$2,$3)
              on conflict (stats_key) do update set data = excluded.data, checked_at = excluded.checked_at`, [cacheKey, JSON.stringify(sheet), now]);
     return { info, sheet, checkedAt: now, error: '' };
   } catch (e: any) {
     return cached ? { ...cached, error: 'Showing the last numbers: ' + String(e?.message ?? e).slice(0, 160) } : { info, sheet: null, checkedAt: '', error: String(e?.message ?? e) };
   }
+}
+
+// ------------------------------------------------------------------ saved numbers for the list, and the background refresh
+/** What the list shows per company, from the saved numbers only (no sheet is read here). */
+export async function companyStatsList() {
+  const rows = (await q(`select key, links, job_id from psm_tracker.crp_companies where present`)).rows;
+  const saved = new Map((await q(`select stats_key, data, checked_at from psm_tracker.company_stats where stats_key like 'pipe5|%'`)).rows.map((r) => [String(r.stats_key), r]));
+  const out: Record<string, unknown> = {};
+  for (const r of rows) {
+    const s = saved.get(pipeKey(r));
+    if (!s) continue;
+    let d: any; try { d = JSON.parse(String(s.data)); } catch { continue; }
+    out[String(r.key)] = { checkedAt: String(s.checked_at), candidates: d.candidates, inProcess: d.inProcess, applicants: d.applicants ?? null, rounds: d.rounds ?? [] };
+  }
+  return out;
+}
+
+let refreshing = false;
+/**
+ * Keeps the saved numbers up to date without anyone opening a pop-up: companies of the ISEs linked to a user, those in the
+ * pipeline first. A company is read again only when its company sheet or internal sheet changed (or was never read), a few
+ * per call, so Google's read limit stays far away.
+ */
+export async function refreshPipelines(src: SheetSource, opts: { budgetMs?: number; max?: number } = {}) {
+  if (refreshing) return { read: 0, checked: 0 };
+  refreshing = true;
+  const t0 = Date.now(), budget = opts.budgetMs ?? 9_000, max = opts.max ?? 4;
+  let read = 0, checked = 0;
+  try {
+    const pcs = (await q(`select pc_names from psm_tracker.users where pc_names <> ''`)).rows.flatMap((u) => String(u.pc_names).split(',').map((x) => x.trim()).filter(Boolean));
+    const rows = (await q(`select key, links, job_id, stage, ise from psm_tracker.crp_companies where present`)).rows
+      .filter((r) => pipeKey(r) && pcs.some((p) => matchesPc(String(r.ise), p)));
+    const saved = new Map((await q(`select stats_key, data, checked_at from psm_tracker.company_stats where stats_key like 'pipe5|%'`)).rows.map((r) => [String(r.stats_key), r]));
+    const now = formatTimestamp();
+    const age = (t: string) => (Date.parse(now.replace(' ', 'T')) - Date.parse(t.replace(' ', 'T'))) / 60_000;
+    const todo = rows.map((r) => ({ r, s: saved.get(pipeKey(r)), hot: IN_PIPELINE.test(String(r.stage).trim()) }))
+      .filter((x) => !x.s || age(String(x.s.checked_at)) >= (x.hot ? 2 : 30))
+      // never read first, then the pipeline ones, then whoever was checked longest ago
+      .sort((a, b) => Number(!!a.s) - Number(!!b.s) || Number(b.hot) - Number(a.hot) || String(a.s?.checked_at ?? '').localeCompare(String(b.s?.checked_at ?? '')));
+    for (const x of todo) {
+      if (checked >= max || Date.now() - t0 > budget) break;
+      checked++;
+      try {
+        if (x.s) {
+          let old: any = {}; try { old = JSON.parse(String(x.s.data)); } catch { /* re-read below */ }
+          let links: Record<string, string> = {}; try { links = JSON.parse(String(x.r.links || '{}')); } catch { /* none */ }
+          const cid = parseSheetLink(links.company ?? '').id, iid = parseSheetLink(links.internal ?? '').id;
+          const [cm, im] = await Promise.all([src.modifiedAt(cid).catch(() => ''), iid ? src.modifiedAt(iid).catch(() => '') : Promise.resolve('')]);
+          if (old.srcMod && cm && cm === old.srcMod.company && im === old.srcMod.internal) {
+            await q(`update psm_tracker.company_stats set checked_at = $2 where stats_key = $1`, [pipeKey(x.r), now]); // nothing changed
+            continue;
+          }
+        }
+        await companyPipeline(String(x.r.key), { src, force: true });
+        read++;
+      } catch { /* one company never stops the others */ }
+    }
+  } finally { refreshing = false; }
+  return { read, checked };
 }

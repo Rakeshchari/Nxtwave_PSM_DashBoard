@@ -16,6 +16,13 @@ const FILTERS: [string, string, (r: Row) => boolean][] = [
   ['closed', 'Closed', (r) => /closed/i.test(r.stage)],
   ['all', 'All', () => true],
 ];
+const ROUND_RE: Record<string, RegExp> = { tr1: /^tr ?(round)? ?1\b/, tr2: /^tr ?(round)? ?2\b/, hr: /^hr\b/ };
+/** One round of the saved numbers: "4 sel · 1 rej · 3 waiting" (— when the company sheet has no such round). */
+function RoundCell({ st, round }: { st: any; round: string }) {
+  const r = st?.rounds?.find((x: any) => ROUND_RE[round].test(String(x.name).trim().toLowerCase()));
+  if (!r || r.selected + r.rejected + r.noShow + r.pending === 0) return <>—</>;
+  return <span className="small">{[`${r.selected} sel`, `${r.rejected} rej`, r.pending ? `${r.pending} wait` : ''].filter(Boolean).join(' · ')}</span>;
+}
 const stageKind = (s: string) => (/progress/i.test(s) ? 'InProgress' : /yet/i.test(s) ? 'NotStarted' : /hold/i.test(s) ? 'OnHold' : 'x');
 
 export function MyCompaniesPage({ scopeAs, stamp }: { scopeAs: string; stamp: string }) {
@@ -26,8 +33,11 @@ export function MyCompaniesPage({ scopeAs, stamp }: { scopeAs: string; stamp: st
   const [filter, setFilter] = useState('pipe');
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<string | null>(null);
+  const [stats, setStats] = useState<Record<string, any>>({});
 
   useEffect(() => { api('GET', `mycompanies${scopeAs ? `?viewAs=${encodeURIComponent(scopeAs)}` : ''}`).then((m) => { setMine(m); setIse((x) => x || m.mine[0] || m.ises[0]?.name || ''); }).catch((e) => toast(e.message, true)); }, [scopeAs, toast]);
+  // the saved numbers (kept up to date by the server whenever a sheet changes): no sheet is read here
+  useEffect(() => { api('GET', 'mycompanies/stats').then((d) => setStats(d.stats ?? {})).catch(() => null); }, [stamp]);
   useEffect(() => { api('GET', 'crp').then((d) => setRows(d.companies)).catch((e) => toast(e.message, true)); }, [stamp, toast]);
 
   const ofIse = useMemo(() => (rows ?? []).filter((r) => !ise || r.ise.toLowerCase().includes(ise.split(',')[0].trim().toLowerCase())), [rows, ise]);
@@ -58,7 +68,7 @@ export function MyCompaniesPage({ scopeAs, stamp }: { scopeAs: string; stamp: st
         <section className="panel">
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Company</th><th>Role</th><th>Stage</th><th>CTC</th><th>Openings</th><th>Month</th></tr></thead>
+              <thead><tr><th>Company</th><th>Role</th><th>Stage</th><th>Applied</th><th>On company sheet</th><th>TR1</th><th>TR2</th><th>HR</th><th>CTC</th><th>Openings</th><th>Month</th></tr></thead>
               <tbody>
                 {view.map((r) => (
                   <tr key={r.key} className="click" onClick={() => setOpen(r.key)}>
@@ -67,6 +77,11 @@ export function MyCompaniesPage({ scopeAs, stamp }: { scopeAs: string; stamp: st
                       <b style={{ fontWeight: 600 }}>{r.company || '—'}</b></span></td>
                     <td>{r.role || '—'}</td>
                     <td><Pill label={r.stage} kind={stageKind(r.stage)} /></td>
+                    <td>{stats[r.key]?.applicants ? <><b className="tnum">{stats[r.key].applicants.total}</b><div className="small muted">{[`Edge ${stats[r.key].applicants.edge}`, `Academy ${stats[r.key].applicants.academy}`, stats[r.key].applicants.launchpad ? `Launchpad ${stats[r.key].applicants.launchpad}` : '', stats[r.key].applicants.external ? `External ${stats[r.key].applicants.external}` : ''].filter(Boolean).join(' · ')}</div></> : '—'}</td>
+                    <td>{stats[r.key] ? <><b className="tnum">{stats[r.key].candidates}</b><div className="small muted">{[`Edge ${stats[r.key].inProcess.edge}`, `Academy ${stats[r.key].inProcess.academy}`, stats[r.key].inProcess.launchpad ? `Launchpad ${stats[r.key].inProcess.launchpad}` : '', stats[r.key].inProcess.external ? `External ${stats[r.key].inProcess.external}` : ''].filter(Boolean).join(' · ')}</div></> : '—'}</td>
+                    <td><RoundCell st={stats[r.key]} round="tr1" /></td>
+                    <td><RoundCell st={stats[r.key]} round="tr2" /></td>
+                    <td><RoundCell st={stats[r.key]} round="hr" /></td>
                     <td className="tnum">{ctcText(r.ctc)}</td>
                     <td className="tnum">{r.openings || '—'}</td>
                     <td className="small">{[r.month, r.week].filter(Boolean).join(' · ') || '—'}</td>
@@ -178,6 +193,7 @@ export function CompanyPopup({ k, onClose }: { k: string; onClose: () => void })
               {s.applicants && <>
                 <div className="small muted" style={{ marginTop: 10 }}>Everyone who applied to this company (internal sheet)</div>
                 <div className="crp-grid" style={{ marginTop: 6 }}>
+                  <div className="crp-item"><span>Total applications</span><b>{s.applicants.total}</b></div>
                   <div className="crp-item"><span>Edge applied</span><b>{s.applicants.edge}</b></div>
                   <div className="crp-item"><span>Academy applied</span><b>{s.applicants.academy}</b></div>
                   {s.applicants.launchpad > 0 && <div className="crp-item"><span>Launchpad applied</span><b>{s.applicants.launchpad}</b></div>}

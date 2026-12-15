@@ -25,6 +25,10 @@ export async function tick() {
       console.log(`[sync] ${fullDue ? 'full' : 'quick'} ${r.status}: read ${r.companies.length}, unchanged ${r.unchanged}, changes ${changes}` +
         (r.onboarded.length ? `, new companies: ${r.onboarded.length}` : '') + (r.setupErrors.length ? `, setup errors: ${r.setupErrors.join('; ')}` : ''));
     }
+    try { // keep the My-companies numbers up to date
+      const { withAccountFallback } = await import('./fallback-source'); const { sheetSource } = await import('./sheets');
+      await (await import('./pipeline')).refreshPipelines(await withAccountFallback(sheetSource()));
+    } catch { /* best effort */ }
     const h = await scanHires();
     if (h.scanned) console.log(`[hires] scanned ${h.scanned} company sheet(s), ${h.reads} reads, new hires ${h.found}, ${h.remaining} left`);
   } catch (e: any) {

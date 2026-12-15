@@ -95,7 +95,9 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     const r = await runSync({ mode: body.mode === 'full' ? 'full' : 'quick' });
     // a little of the hire scan on every call (the timer has a short time limit)
     const h = await (await import('./hired-scan')).scanHires({ maxReads: 10, budgetMs: 12_000 }).catch(() => null);
-    return ok({ status: r.status, read: r.companies.length, unchanged: r.unchanged, hireSheetsScanned: h?.scanned ?? 0 });
+    // keep the My-companies numbers up to date (changed sheets only, a few per call)
+    const rp = await (async () => { const { withAccountFallback } = await import('./fallback-source'); const { sheetSource } = await import('./sheets'); return (await import('./pipeline')).refreshPipelines(await withAccountFallback(sheetSource()), { budgetMs: 6_000, max: 2 }); })().catch(() => null);
+    return ok({ status: r.status, read: r.companies.length, unchanged: r.unchanged, hireSheetsScanned: h?.scanned ?? 0, pipelinesRead: rp?.read ?? 0 });
   }
 
   if (a === 'hooks' && b === 'sheet-changed' && m === 'POST') {
@@ -120,6 +122,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
   }
 
   if (a === 'applications' && !b && m === 'GET') return ok(await applicationsPage(me, { viewAs: req.query.get('viewAs'), month: req.query.get('month') }));
+  if (a === 'mycompanies' && b === 'stats' && m === 'GET') return ok({ stats: await pipeline.companyStatsList() });
   if (a === 'mycompanies' && m === 'GET') return ok(await pipeline.myCompanies(me, req.query.get('viewAs')));
   if (a === 'crp' && b && c === 'pipeline' && m === 'GET') return ok(await pipeline.companyPipeline(decodeURIComponent(b), { force: req.query.get('fresh') === '1', stale: req.query.get('saved') === '1' }));
   if (a === 'crp' && m === 'GET') {

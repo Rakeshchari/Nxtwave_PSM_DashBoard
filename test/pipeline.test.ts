@@ -1,7 +1,7 @@
 /** "My companies": which companies are mine, and the numbers read from a company sheet (never written). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { companyPipeline, groupsOf, readCompanyTab, summarise, verdictOf } from '../src/server/pipeline';
+import { companyPipeline, groupsOf, readCompanyTab, refreshPipelines, summarise, verdictOf } from '../src/server/pipeline';
 import { expectOk, world } from './helpers';
 
 test('verdictOf reads the words people type in a round column', () => {
@@ -70,4 +70,20 @@ test('groupsOf: Launchpad is Launchpad only; Edge form, Eligible Students, alter
   assert.equal(r.groups.get('e:d@x.com'), undefined);    // answered "No"
   assert.equal(r.groups.get('e:e@x.com'), 'academy');    // eligible students, found by e-mail
   assert.deepEqual(r.applicants, { edge: 1, academy: 1, launchpad: 1, external: 0, total: 3 }); // eligible-only people did not apply
+});
+
+test('background refresh: reads a never-read company, skips it while its sheet is unchanged, the list shows the saved numbers', async () => {
+  const w = await world();
+  const SHEET = 'companysheet_refresh_0000000000000000000';
+  await w.sql(`insert into psm_tracker.crp_companies (key, row_no, company, role, job_id, ise, stage, links) values ('k2', 6, 'Beta', 'SDE', 'J2', 'Akanksha', 'Interview in progress', $1)`,
+    [JSON.stringify({ company: `https://docs.google.com/spreadsheets/d/${SHEET}/edit` })]);
+  await w.sql(`update psm_tracker.users set pc_names = 'Akanksha' where email = 'psm1@example.com'`);
+  w.src.add(SHEET, [{ title: 'Batch 1', values: ROWS }]);
+  assert.equal((await refreshPipelines(w.src)).read, 1, 'never read → read');
+  const list: any = await expectOk(w.api('psm1@example.com', 'GET', 'mycompanies/stats'));
+  assert.equal(list.stats.k2.candidates, 4);
+  // saved 3 minutes ago, sheet not modified since → only touched, not read again
+  await w.sql(`update psm_tracker.company_stats set checked_at = '2000-01-01 00:00:00' where stats_key like 'pipe5|%'`);
+  assert.equal((await refreshPipelines(w.src)).read, 0, 'unchanged sheet → no read');
+  assert.equal(w.src.writes.length, 0);
 });
