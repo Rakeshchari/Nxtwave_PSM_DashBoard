@@ -41,3 +41,36 @@ test('sync: first import is the baseline, later edits and new rows come first', 
 
   assert.equal((await syncCrp(w.src)).skipped, true); // sheet unchanged → no re-read
 });
+
+const closedNotes = (w: any) =>
+  w.sql(`select psm_email, company_name, new_status, message from psm_tracker.notifications where type = 'COMPANY_CLOSED' order by id`);
+
+test('"Final Status" turning to closed tells the PSM whose candidate applied there, and distinguishes who hired', async () => {
+  const w = await world();
+  await w.sql(`insert into psm_tracker.settings (key, value) values ('main_spreadsheet_id', $1), ('main_sheet_name', 'CRPs') on conflict (key) do update set value = excluded.value`, [MAIN]);
+  // Rakesh (9876500001) is already psm1's pool candidate, from world()'s default pool
+  await w.sql(`insert into psm_tracker.job_applications (mobile, job_key, company, role, job_id) values ('9876500001', 'j1', 'Simplismart', 'SDE', 'j1')`);
+  w.src.add(MAIN, [{ title: 'CRPs', values: [HEAD, row('Simplismart', 'SDE', 'j1', '2', '10-12')] }]);
+  await syncCrp(w.src); // baseline: open position, nothing to report
+  assert.deepEqual(await closedNotes(w), []);
+
+  w.src.edit(MAIN, 'CRPs', [HEAD, row('Simplismart', 'SDE', 'j1', '2', '10-12', ['Position closed from Other Sources'])], new Date(Date.now() + 60_000));
+  await syncCrp(w.src);
+  let notes = await closedNotes(w);
+  assert.equal(notes.length, 1);
+  assert.deepEqual([notes[0].psm_email, notes[0].company_name], ['psm1@example.com', 'Simplismart']);
+  assert.match(notes[0].message, /hired from other sources, not through NxtWave/);
+
+  // re-reading the same closed status never repeats the notification
+  w.src.edit(MAIN, 'CRPs', [HEAD, row('Beta', 'QA', 'j9', '1', '8'), row('Simplismart', 'SDE', 'j1', '2', '10-12', ['Position closed from Other Sources'])], new Date(Date.now() + 120_000));
+  await syncCrp(w.src);
+  assert.equal((await closedNotes(w)).length, 1);
+
+  // a different company closing, hired through us: a second, distinct notification
+  await w.sql(`insert into psm_tracker.job_applications (mobile, job_key, company, role, job_id) values ('9876500001', 'j9', 'Beta', 'QA', 'j9')`);
+  w.src.edit(MAIN, 'CRPs', [HEAD, row('Beta', 'QA', 'j9', '1', '8', ['Position closed from NxtWave']), row('Simplismart', 'SDE', 'j1', '2', '10-12', ['Position closed from Other Sources'])], new Date(Date.now() + 180_000));
+  await syncCrp(w.src);
+  notes = await closedNotes(w);
+  assert.equal(notes.length, 2);
+  assert.match(notes.find((n: any) => n.company_name === 'Beta')!.message, /hired through NxtWave/);
+});

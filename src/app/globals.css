@@ -422,6 +422,8 @@ tr.off td { color: var(--muted); }
 .tag.editable button { border: 0; background: none; color: inherit; cursor: pointer; font-size: 15px; line-height: 1; padding: 0; opacity: .7; }
 .tag.editable button:hover { opacity: 1; }
 .tag-input { border: 1px dashed var(--line); border-radius: 6px; padding: 3px 8px; font-size: 12.5px; min-width: 190px; background: transparent; color: var(--text); }
+button.tag.link { border: 1px dashed var(--line); background: none; color: var(--accent); font: inherit; cursor: pointer; }
+button.tag.link:hover { background: var(--neutral-soft); }
 
 .filters-panel { margin-bottom: 14px; display: grid; gap: 10px; }
 .filters-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; align-items: end; }
@@ -952,6 +954,8 @@ tbody tr:nth-child(n+2) { animation-delay: .02s; } tbody tr:nth-child(n+5) { ani
 .fit-table th { white-space: normal; }
 .fit-table .person b { white-space: normal; overflow: visible; text-overflow: clip; }
 .fit-table .avatar { width: 30px; height: 30px; }
+/* a long pill label ("Completed & Waiting for Results") must wrap inside its own narrow column, never overflow into the next one */
+.fit-table .pill { white-space: normal; text-align: left; }
 @media (max-width: 760px) { .fit-table { table-layout: auto; } }
 
 /* ---- Drill-downs tab */

@@ -11,8 +11,8 @@ const words = (v: unknown) => cellText(v).toLowerCase().replace(/[^a-z]+/g, ' ')
 
 export const matchesPc = (ise: string, pcName: string) => !!words(pcName) && ` ${words(ise)} `.includes(` ${words(pcName)} `);
 
-interface Follower { email: string; name: string; pcs: string[] }
-async function followers(): Promise<Follower[]> {
+export interface Follower { email: string; name: string; pcs: string[] }
+export async function followers(): Promise<Follower[]> {
   const rows = (await q(`select email, name, pc_names from psm_tracker.users where active = true and pc_names <> ''`)).rows;
   return rows.map((u) => ({ email: u.email, name: u.name, pcs: String(u.pc_names).split(',').map((s) => s.trim()).filter(Boolean) }));
 }
@@ -26,7 +26,7 @@ async function iseOf(jobId: string): Promise<string> {
   return task ? String(task.pc) : '';
 }
 
-async function followersOf(jobId: string, all: Follower[]) {
+export async function followersOf(jobId: string, all: Follower[]) {
   const ise = all.length ? await iseOf(jobId) : '';
   return ise ? all.filter((f) => f.pcs.some((p) => matchesPc(ise, p))) : [];
 }
@@ -59,8 +59,9 @@ export async function trackPcStages(cfg: Row, values: Values, mapping: Mapping):
   for (const rec of normalizeRecords(values, mapping).records) {
     const mobile = String(rec.mobile), before = old.get(mobile);
     const stages = Object.fromEntries(Object.entries(rec.stages as Record<string, unknown>).map(([k, v]) => [k, cellText(v)]));
-    let changed = Object.entries(stages).filter(([k, v]) => v && !same(v, before?.[k] ?? ''));
-    if (!before) changed = changed.slice(-1); // someone new on the list: only where they stand now
+    // someone new on the list: every stage already filled in counts as a change (a candidate added with
+    // several rounds already marked at once must not have all but the last one silently skipped)
+    const changed = Object.entries(stages).filter(([k, v]) => v && !same(v, before?.[k] ?? ''));
     if (!first) {
       for (const [stage, status] of changed) {
         for (const f of to) {

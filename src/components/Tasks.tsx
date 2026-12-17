@@ -33,10 +33,20 @@ export function Tasks({ scopeAs, adminView, stamp, onChanged, openKey, setOpenKe
   const [res, setRes] = useState<any>(null);
   const [filter, setFilter] = useState<'active' | 'OVERDUE' | 'DELIVERED' | 'all'>('active');
   const [q, setQ] = useState('');
+  const [doneBusy, setDoneBusy] = useState('');
   const load = useCallback(() => {
     api('GET', `tasks${scopeAs ? `?viewAs=${encodeURIComponent(scopeAs)}` : ''}`).then(setRes).catch((e) => toast(e.message, true));
   }, [scopeAs, toast]);
   useEffect(() => { load(); }, [load, stamp]);
+
+  /** For a task someone else finished shortlisting: mark Delivered right now, no form required. */
+  async function markDone(t: Task) {
+    if (!window.confirm(`Mark "${t.company || t.jobId}" as delivered now?\n\nUse this when someone else finished the shortlisting for you. Input, Output and Logic are left as they are — fill them in later if you want.`)) return;
+    setDoneBusy(t.key);
+    try { await api('POST', `tasks/${encodeURIComponent(t.key)}/done`); toast('Marked delivered.'); load(); onChanged(); }
+    catch (e: any) { toast(e.message, true); }
+    setDoneBusy('');
+  }
 
   const tasks: Task[] = res?.tasks ?? [];
   const counts = useMemo(() => {
@@ -93,7 +103,7 @@ export function Tasks({ scopeAs, adminView, stamp, onChanged, openKey, setOpenKe
 
       {shown.length ? (
         <div className="task-grid">
-          {shown.map((t) => <TaskCard key={t.key} t={t} adminView={adminView} onOpen={() => setOpenKey(t.key)} />)}
+          {shown.map((t) => <TaskCard key={t.key} t={t} adminView={adminView} onOpen={() => setOpenKey(t.key)} onDone={() => markDone(t)} doneBusy={doneBusy === t.key} />)}
         </div>
       ) : (
         <section className="panel"><Empty icon="target">{tasks.length ? 'No tasks match.' : adminView ? 'No tasks in the sheet yet.' : 'No shortlisting tasks assigned to you yet. When an ISE picks your name in the task sheet, it shows up here.'}</Empty></section>
@@ -120,7 +130,7 @@ function WritePill({ w }: { w: any }) {
   return null;
 }
 
-function TaskCard({ t, adminView, onOpen }: { t: Task; adminView: boolean; onOpen: () => void }) {
+function TaskCard({ t, adminView, onOpen, onDone, doneBusy }: { t: Task; adminView: boolean; onOpen: () => void; onDone: () => void; doneBusy: boolean }) {
   const [label, kind] = STATUS[t.status] ?? STATUS.OPEN;
   const due = dueText(t.deadlineMs, t.status);
   const filled = t.submission && (t.write.status === 'PENDING' || t.write.status === 'FAILED') ? t.submission : t.sheet;
@@ -145,7 +155,13 @@ function TaskCard({ t, adminView, onOpen }: { t: Task; adminView: boolean; onOpe
         {adminView && <span className="who-mini"><Avatar name={t.psmUserName || t.psmName || '?'} />{t.psmUserName || t.psmName || <i className="muted">no PSM</i>}{t.psmName && !t.psmEmail && <Pill label="no matching user" kind="OnHold" />}</span>}
         {filled?.output || filled?.input ? <span className="small">Input <b>{filled.input || '—'}</b> → Output <b>{filled.output || '—'}</b></span> : null}
         <WritePill w={t.write} />
-        <button className="btn sm spacer" onClick={onOpen}>{t.status === 'DELIVERED' ? 'View / edit' : 'Open & update'}</button>
+        <span className="spacer" />
+        {t.status !== 'DELIVERED' && (
+          <button className="btn ghost sm" disabled={doneBusy} onClick={onDone} title="Someone else finished this shortlisting for you">
+            {doneBusy ? 'Marking…' : 'Done'}
+          </button>
+        )}
+        <button className="btn sm" onClick={onOpen}>{t.status === 'DELIVERED' ? 'View / edit' : 'Open & update'}</button>
       </div>
     </article>
   );
@@ -264,8 +280,9 @@ function TaskModal({ taskKey, onClose, onSaved }: { taskKey: string; onClose: ()
       {res.audit.length > 0 && (
         <details className="small mt"><summary>History ({res.audit.length})</summary>
           <ul className="task-audit">{res.audit.map((a: any, i: number) => (
-            <li key={i}><b>{a.action === 'SUBMIT' ? 'Updated' : a.action === 'WRITTEN' ? 'Written to sheet' : 'Write failed'}</b> · {fmtDateTime(a.at)}{a.by !== 'system' ? ` · ${a.by}` : ''}
+            <li key={i}><b>{a.action === 'SUBMIT' ? 'Updated' : a.action === 'DONE' ? 'Marked done' : a.action === 'WRITTEN' ? 'Written to sheet' : a.action === 'WRITE_FAILED' ? 'Write failed' : a.action}</b> · {fmtDateTime(a.at)}{a.by !== 'system' ? ` · ${a.by}` : ''}
               {a.action === 'SUBMIT' && <span className="muted"> — input {a.detail.input || '—'}, output {a.detail.output || '—'}</span>}
+              {a.action === 'DONE' && <span className="muted"> — delivered marked by {a.by}, without filling input/output/logic</span>}
               {a.action === 'WRITE_FAILED' && <span className="muted"> — {a.detail.error}</span>}
               {a.action === 'WRITTEN' && <span className="muted"> — row {a.detail.row}</span>}</li>))}</ul>
         </details>

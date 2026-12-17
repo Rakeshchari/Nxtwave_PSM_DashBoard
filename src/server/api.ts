@@ -165,6 +165,13 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     if (c === 'generate' && m === 'POST') return ok(await drill.generatePrepDoc(me, key, body));
     throw notFound();
   }
+  if (a === 'rsa') {
+    if (!b && m === 'GET') return ok(await prep.listRsa());
+    const key = decodeURIComponent(b ?? '');
+    if (!key || key.length > 100) throw badRequest('Invalid row.');
+    if (c === 'submit' && m === 'POST') return ok(await prep.submitRsa(me, key, body && typeof body === 'object' ? body : {}));
+    throw notFound();
+  }
 
   if (a === 'tasks') {
     if (!b && m === 'GET') return ok(await tasks.listTasks(me, req.query.get('viewAs')));
@@ -173,6 +180,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     if (!c && m === 'GET') return ok(await tasks.getTask(me, key));
     if (c === 'applicants' && m === 'GET') return ok(await tasks.taskApplicants(me, key));
     if (c === 'submit' && m === 'POST') return ok(await tasks.submitTask(me, key, body));
+    if (c === 'done' && m === 'POST') return ok(await tasks.markTaskDone(me, key));
     if (c === 'retry' && m === 'POST') return ok(await tasks.retryWrite(me, key));
     if (c === 'subsheet' && m === 'POST') return ok(await tasks.createSubsheet(me, key));
     throw notFound();

@@ -109,8 +109,12 @@ function Shell() {
       try {
         const u = await api('GET', `updates?since=${encodeURIComponent(since.current)}${scopeAs ? `&viewAs=${encodeURIComponent(scopeAs)}` : ''}`);
         if (u.newCount > 0) {
-          const msg = `${u.newCount} new update${u.newCount > 1 ? 's' : ''}: ${u.latest[u.latest.length - 1] ?? ''}`;
-          toast(msg);
+          // every new item gets its own toast — several can land in the same poll (e.g. an ISE updating several
+          // candidates in a row) and none should be silently absorbed into "N new updates: <only the last one>".
+          // The server already caps u.latest at the 5 most recent messages; newCount is the true total.
+          const shown: string[] = u.latest;
+          shown.forEach((line: string) => toast(line));
+          if (u.newCount > shown.length) toast(`+${u.newCount - shown.length} more — open Notifications to see all ${u.newCount} new updates.`);
           if ('Notification' in window && Notification.permission === 'granted') {
             try { new Notification(`PSM Dashboard: ${u.newCount} new update${u.newCount > 1 ? 's' : ''}`, { body: u.latest.join('\n') }); } catch { /* ignore */ }
           }

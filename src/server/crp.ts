@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { cellText, formatTimestamp } from '@/core';
 import { q } from './db';
 import { notFound } from './errors';
+import { followers, followersOf } from './pc';
 import { S, getSetting, setSetting } from './settings';
 import type { SheetSource } from './sheets';
 
@@ -62,6 +63,44 @@ export function parseCrp(values: unknown[][], hyperlinks: string[][] = []): CrpR
 const hashOf = (r: CrpRow) => crypto.createHash('sha1').update(JSON.stringify([r.data, r.links])).digest('hex');
 const TYPED = ['company', 'role', 'job_id', 'ctc', 'openings', 'month', 'week', 'job_type', 'pass_out', 'tech_stack', 'ise', 'crm', 'stage', 'final_status', 'id_status'];
 
+/** "Requirement Closed", "Position closed from NxtWave", "Position closed from Other Sources" — a hired-elsewhere
+ *  close must read differently from a close through us, so the PSM knows whether their candidates lost out. */
+function closedOutcome(status: string): '' | 'nxtwave' | 'other' | 'unspecified' {
+  if (!/closed/i.test(status)) return '';
+  if (/nxtwave/i.test(status)) return 'nxtwave';
+  if (/other/i.test(status)) return 'other';
+  return 'unspecified';
+}
+
+/** The position just closed: tell every PSM with a candidate who applied there, and whoever follows the ISE. */
+async function notifyCompanyClosed(key: string, jobId: string, company: string, role: string, status: string, now: string): Promise<number> {
+  const outcome = closedOutcome(status);
+  if (!outcome) return 0;
+  const byApplicant = (await q(
+    `select distinct c.psm_email as email, u.name from psm_tracker.job_applications a
+       join psm_tracker.candidates c on c.mobile = a.mobile and c.active = true and c.psm_email is not null
+       join psm_tracker.users u on u.email = c.psm_email and u.active = true
+      where ($1 <> '' and a.job_id = $1) or lower(a.company) = lower($2)`,
+    [jobId, company])).rows;
+  const byFollow = jobId ? await followersOf(jobId, await followers()) : [];
+  const to = new Map<string, string>();
+  for (const r of byApplicant) to.set(String(r.email), String(r.name ?? ''));
+  for (const f of byFollow) to.set(f.email, f.name);
+  if (!to.size) return 0;
+  const said = outcome === 'nxtwave' ? 'closed — hired through NxtWave' : outcome === 'other'
+    ? 'closed — hired from other sources, not through NxtWave' : `closed (${status})`;
+  let sent = 0;
+  for (const [email, name] of to) {
+    const eventId = 'CLOSED:' + crypto.createHash('sha1').update([key, status, email].join('|')).digest('hex').slice(0, 24);
+    const r = await q(
+      `insert into psm_tracker.notifications (id, event_id, psm_email, assigned_psm, candidate_code, candidate_name, mobile, company_name, role, stage_name, previous_status, new_status, message, type, created_at, read_at)
+       values ($1,$2,$3,$4,'','','',$5,$6,'','',$7,$8,'COMPANY_CLOSED',$9,'') on conflict (event_id) do nothing returning id`,
+      ['NTF-' + eventId.slice(7), eventId, email, name, company, role, status, `${company}${role ? ' – ' + role : ''} ${said}.`, now]);
+    sent += r.rows.length;
+  }
+  return sent;
+}
+
 export async function syncCrp(src: SheetSource, opts: { force?: boolean } = {}): Promise<{ rows: number; changed: number; skipped: boolean }> {
   const id = await getSetting(S.MAIN_SPREADSHEET_ID), tab = await getSetting(S.MAIN_SHEET_NAME);
   if (!id || !tab) return { rows: 0, changed: 0, skipped: true };
@@ -74,23 +113,25 @@ export async function syncCrp(src: SheetSource, opts: { force?: boolean } = {}):
   const rows = parseCrp(values, links);
   const now = formatTimestamp();
   const baseline = have === 0; // first import: nothing counts as "updated by ISE"
-  const stored = new Map((await q(`select key, row_hash, data from psm_tracker.crp_companies`)).rows.map((r) => [String(r.key), r]));
+  const stored = new Map((await q(`select key, row_hash, data, final_status from psm_tracker.crp_companies`)).rows.map((r) => [String(r.key), r]));
   const n = TYPED.length;
   let changed = 0;
   for (const r of rows) {
     const h = hashOf(r), old = stored.get(r.key);
     const cols = TYPED.map((c) => r.typed[c] ?? '');
+    const status = r.typed.final_status ?? '';
     if (!old) {
       await q(`insert into psm_tracker.crp_companies (key,row_no,${TYPED.join(',')},data,links,row_hash,first_seen_at,changed_at,changed_cols,present)
                values ($1,$2,${TYPED.map((_, i) => `$${i + 3}`).join(',')},$${n + 3},$${n + 4},$${n + 5},$${n + 6},$${n + 7},$${n + 8},true)`,
         [r.key, r.row_no, ...cols, JSON.stringify(r.data), JSON.stringify(r.links), h, now, baseline ? '' : now, baseline ? '' : 'New company']);
-      if (!baseline) changed++;
+      if (!baseline) { changed++; await notifyCompanyClosed(r.key, r.typed.job_id ?? '', r.typed.company ?? '', r.typed.role ?? '', status, now); }
     } else if (old.row_hash !== h) {
       let before: Record<string, string> = {}; try { before = JSON.parse(old.data); } catch { /* keep empty */ }
       const names = [...new Set([...Object.keys(before), ...Object.keys(r.data)])].filter((k) => (before[k] ?? '') !== (r.data[k] ?? ''));
       await q(`update psm_tracker.crp_companies set row_no=$2,${TYPED.map((c, i) => `${c}=$${i + 3}`).join(',')},data=$${n + 3},links=$${n + 4},row_hash=$${n + 5},changed_at=$${n + 6},changed_cols=$${n + 7},present=true where key=$1`,
         [r.key, r.row_no, ...cols, JSON.stringify(r.data), JSON.stringify(r.links), h, now, names.slice(0, 12).join(', ')]);
       changed++;
+      if (!baseline && status !== String(old.final_status ?? '')) await notifyCompanyClosed(r.key, r.typed.job_id ?? '', r.typed.company ?? '', r.typed.role ?? '', status, now);
     } else {
       await q(`update psm_tracker.crp_companies set row_no=$2, present=true where key=$1 and (row_no<>$2 or not present)`, [r.key, r.row_no]);
     }

@@ -209,7 +209,7 @@ export async function syncPrep(src: SheetSource = sheetSource(), force = false):
     out.read = true; out.rows = parsed.rows.length; out.warnings = parsed.warnings;
     const now = formatTimestamp();
     const baseline = (await getSetting(S.DRILL_BASELINE)) !== '1';
-    const existing = new Map((await q(`select row_key, row_hash, candidate_name, mobile, company_name, notified_emails, first_seen_at, present from psm_tracker.prep_rows`)).rows.map((r) => [r.row_key, r]));
+    const existing = new Map((await q(`select row_key, row_hash, candidate_name, mobile, company_name, notified_emails, first_seen_at, present, interview_ms from psm_tracker.prep_rows`)).rows.map((r) => [r.row_key, r]));
     const maxRow = parsed.rows.length ? Math.max(...parsed.rows.map((r) => r.row)) : parsed.headerRow + 1;
     let last = Number(await getSetting(S.DRILL_LAST_ROW)) || 0;
     if (maxRow < last) last = maxRow;
@@ -253,6 +253,12 @@ export async function syncPrep(src: SheetSource = sheetSource(), force = false):
         const keys = Object.keys(cols);
         await q(`update psm_tracker.prep_rows set ${keys.map((k, i) => `${k} = $${i + 2}`).join(', ')} where row_key = $1`, [r.key, ...Object.values(cols)]);
       }
+      // interview date moved on a row already told about: notify everyone already told, with the new date,
+      // however far out it is — a reschedule must never be mistaken for the one-time "assigned" notification.
+      const prevMs = prev && prev.interview_ms !== null && prev.interview_ms !== undefined ? Number(prev.interview_ms) : null;
+      if (!baseline && prev && !cellText(v.prepGiven) && cols.interview_ms !== null && cols.interview_ms !== prevMs) {
+        for (const email of notified) if (await notifyReschedule(r.key, email, v, now, cols.interview_ms)) out.notified++;
+      }
       if (!baseline && !cellText(v.prepGiven)) {
         const fresh = emails.filter((e) => !notified.includes(e));
         for (const email of fresh) if (await notifyPrep(r.key, email, v, now, prev ? String(prev.first_seen_at) : now)) out.notified++;
@@ -292,6 +298,21 @@ async function notifyPrep(key: string, email: string, v: Record<PrepField, strin
      values ($1, $2, $3, $4, '', $5, $6, $7, '', $8, '', $9, $10, 'PREP_ASSIGNED', $11, '')
      on conflict (event_id) do nothing returning id`,
     [id, eventId, email, v.prepBy, v.candidate, normalizeMobile(v.mobile).value || v.mobile, v.company, v.round || 'Interview prep', v.status, messageFor(v), now]);
+  return r.rows.length > 0;
+}
+
+/** A separate event id per (row, new date, PSM): the same row rescheduling twice must notify twice, not dedup against itself. */
+async function notifyReschedule(key: string, email: string, v: Record<PrepField, string>, now: string, newMs: number): Promise<boolean> {
+  const eventId = `PREP_RESCHED:${key}@${newMs}:${email}`;
+  const id = 'PN-' + crypto.createHash('sha1').update(eventId).digest('hex').slice(0, 14);
+  const when = [v.interviewDate, v.interviewTime].filter(Boolean).join(', ');
+  const message = `Interview date changed: ${v.candidate || 'a candidate'}${v.mobile ? ` (${v.mobile})` : ''} · ${v.company || 'company'}${v.round ? ` — ${v.round}` : ''} — now scheduled ${when || '(see the sheet)'}.`;
+  const r = await q(
+    `insert into psm_tracker.notifications (id, event_id, psm_email, assigned_psm, candidate_code, candidate_name, mobile, company_name, role,
+       stage_name, previous_status, new_status, message, type, created_at, read_at)
+     values ($1, $2, $3, $4, '', $5, $6, $7, '', $8, '', $9, $10, 'PREP_RESCHEDULED', $11, '')
+     on conflict (event_id) do nothing returning id`,
+    [id, eventId, email, v.prepBy, v.candidate, normalizeMobile(v.mobile).value || v.mobile, v.company, v.round || 'Interview prep', v.status, message, now]);
   return r.rows.length > 0;
 }
 
@@ -342,6 +363,33 @@ export async function listPrep(caller: Caller, opts: { viewAs?: string | null; v
     sheet: { configured: !!id, link: id ? `https://docs.google.com/spreadsheets/d/${id}/edit` : '', tab, canWrite: !!w, writeAccount: w?.accountEmail ?? '',
       lastRead, lastError },
   };
+}
+
+/**
+ * All RSA rows for the standalone "RSA" tab — not scoped to a PSM (the RSA callers work across every
+ * company), latest interview first. Search (by candidate/company/mobile) is done client-side on this list.
+ */
+export async function listRsa() {
+  const r = await q(`select * from psm_tracker.prep_rows where present = true order by interview_ms desc nulls last, sheet_row desc limit 2000`);
+  const w = await prepWriter();
+  const rows = r.rows.map((t) => {
+    const v = shape(t, !!w);
+    return {
+      key: v.key, row: v.row, candidate: v.candidate, mobile: v.mobile, company: v.company, round: v.round,
+      interviewDate: v.interviewDate, interviewTime: v.interviewTime,
+      rsaBy: v.values.rsaBy, rsaCallRemarks: v.values.rsaCallRemarks, rsaRemarks: v.values.rsaRemarks, links: v.values.links,
+      write: v.write,
+    };
+  });
+  return { rows, sheet: { configured: !!w, writeAccount: w?.accountEmail ?? '' } };
+}
+
+/** Only the RSA group may be written through this endpoint, whoever the caller is (see submitPrep's `trusted`). */
+export async function submitRsa(caller: Caller, key: string, body: Record<string, unknown>, src: SheetSource = sheetSource()) {
+  const rsaBody: Record<string, unknown> = {};
+  for (const k of PREP_GROUPS.rsa) if (k in (body ?? {})) rsaBody[k] = (body as any)[k];
+  if (!Object.keys(rsaBody).length) throw badRequest('Nothing to update.');
+  return submitPrep(caller, key, rsaBody, src, { trusted: true });
 }
 
 export async function loadRow(caller: Caller, key: string) {

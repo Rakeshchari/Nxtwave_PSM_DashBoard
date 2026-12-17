@@ -98,6 +98,41 @@ test('first read is history; a later "Prep given by" notifies that PSM once, wit
   assert.equal(d.prep.open, 2, 'Old One and Fresh still need prep; Done is marked given');
 });
 
+const reschedNotes = (w: any, email: string) =>
+  w.sql(`select candidate_name, company_name, message from psm_tracker.notifications where type = 'PREP_RESCHEDULED' and psm_email = $1 order by id`, [email]);
+
+test('interview date rescheduled after the PSM was already notified: notified again, with the new date; prep already given stays silent', async () => {
+  const w = await setup([row('Cand', '9876500001', 'Acme', 'PSM 1', { 'Interview Date': 'Dec 17, 2099', 'Interview Timings': '10:00 - 11:00' })]);
+  await runSync({ mode: 'full' }); // history: PSM 1 is already assigned, so counted as told from the start
+  assert.deepEqual(await reschedNotes(w, 'psm1@example.com'), []);
+
+  // the ISE moves the interview to the 19th: the same PSM is told again, this time with the new date
+  w.at(10); w.edit(SHEET, TAB, [HEADER, row('Cand', '9876500001', 'Acme', 'PSM 1', { 'Interview Date': 'Dec 19, 2099', 'Interview Timings': '14:00 - 15:00' })]);
+  const r1 = await runSync({ mode: 'quick' });
+  assert.equal(r1.prep?.notified, 1);
+  let resched = await reschedNotes(w, 'psm1@example.com');
+  assert.equal(resched.length, 1);
+  assert.ok(resched[0].message.includes('Dec 19, 2099, 14:00 - 15:00'), resched[0].message);
+  assert.deepEqual(await prepNotes(w, 'psm1@example.com'), [], 'the one-time "assigned" notification never fires for a row known since history');
+
+  // checking again with nothing changed never repeats it
+  w.at(15); await runSync({ mode: 'full' });
+  assert.equal((await reschedNotes(w, 'psm1@example.com')).length, 1);
+
+  // moved again, to the 25th: a second, separate reschedule notification
+  w.at(20); w.edit(SHEET, TAB, [HEADER, row('Cand', '9876500001', 'Acme', 'PSM 1', { 'Interview Date': 'Dec 25, 2099', 'Interview Timings': '14:00 - 15:00' })]);
+  await runSync({ mode: 'quick' });
+  resched = await reschedNotes(w, 'psm1@example.com');
+  assert.equal(resched.length, 2);
+
+  // once prep is marked given, a further date change is not reported
+  w.at(25); w.edit(SHEET, TAB, [HEADER, row('Cand', '9876500001', 'Acme', 'PSM 1', { 'Interview Date': 'Dec 25, 2099', 'Interview Timings': '14:00 - 15:00', 'Prep Given': 'Yes' })]);
+  await runSync({ mode: 'quick' });
+  w.at(30); w.edit(SHEET, TAB, [HEADER, row('Cand', '9876500001', 'Acme', 'PSM 1', { 'Interview Date': 'Dec 26, 2099', 'Interview Timings': '14:00 - 15:00', 'Prep Given': 'Yes' })]);
+  await runSync({ mode: 'quick' });
+  assert.equal((await reschedNotes(w, 'psm1@example.com')).length, 2, 'prep already given: no reschedule notice');
+});
+
 test('PSM submits prep: exactly those cells are written, formats right, and nobody is notified for it', async () => {
   const w = await setup([row('Cand', '9876500001', 'Acme', 'PSM 1', { 'Remarks': 'ISE note', 'Job ID': 'j1' })]);
   await runSync({ mode: 'full' });
@@ -151,6 +186,26 @@ test('drilldown + RSA fields; a wrong dropdown value is refused; another PSM can
   assert.equal(mine.rows.length, 0);
   const admin = await expectOk(w.api('admin@example.com', 'GET', 'prep'));
   assert.equal(admin.rows.length, 1);
+});
+
+test('the standalone RSA tab: every row (not scoped to a PSM), latest interview first; any PSM may fill in the RSA fields', async () => {
+  const w = await setup([
+    row('Earlier', '9876500001', 'Acme', 'PSM 1', { 'Interview Date': 'Dec 1, 2099' }),
+    row('Later', '9876500002', 'Beta', 'PSM 2', { 'Interview Date': 'Dec 20, 2099' }),
+  ]);
+  await runSync({ mode: 'full' });
+
+  // psm2 did not submit this prep row and cannot even see it on /prep, but RSA calls cut across every row
+  assert.equal((await w.api('psm2@example.com', 'GET', `prep/${K(2)}`)).status, 404);
+  const list = await expectOk(w.api('psm2@example.com', 'GET', 'rsa'));
+  assert.deepEqual(list.rows.map((r: any) => r.candidate), ['Later', 'Earlier']); // latest interview first
+
+  const res = await expectOk(w.api('psm2@example.com', 'POST', `rsa/${K(2)}/submit`, { rsaBy: 'Rakesh', rsaCallRemarks: 'Call Done', rsaRemarks: 'all good', links: 'https://x.y/z' }));
+  assert.equal(res.write.write_status, 'WRITTEN');
+  const r = (w.src.files.get(SHEET)!.tabs[0].values as string[][])[1]; // row 2 = Earlier
+  assert.deepEqual([r[COL('RSA CALL by')], r[COL('Call Remarks on RSA')], r[COL('RSA Remarks')], r[COL('Links')]], ['Rakesh', 'Call Done', 'all good', 'https://x.y/z']);
+  // only the RSA fields may be written through this endpoint
+  assert.equal((await w.api('psm2@example.com', 'POST', `rsa/${K(3)}/submit`, { prepGiven: 'Yes' })).status, 400);
 });
 
 test('the row is found again after the sheet changed (row inserted above); a moved-away row fails clearly', async () => {

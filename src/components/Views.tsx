@@ -163,14 +163,32 @@ function companyParts(c: any): Part[] {
 export function FeedItem({ n, openHistory, allScope, markRead }: { n: any; openHistory: (m: string) => void; allScope: boolean; markRead: (ids: string[]) => void }) {
   const openTask = useContext(TaskOpener);
   const openPrep = useContext(PrepOpener);
-  if (n.type === 'PREP_ASSIGNED') {
+  if (n.type === 'COMPANY_CLOSED') {
+    const [ico, cls] = /nxtwave/i.test(n.next || '') ? ['trophy', 'tone-good'] : /other/i.test(n.next || '') ? ['x', 'tone-bad'] : ['building', 'tone-neutral'];
+    return (
+      <div className={'feed-item ' + cls + (n.read ? '' : ' unread')}>
+        <div className="ico"><Icon name={ico} size={17} /></div>
+        <div className="what">
+          <div className="line1"><b>{n.company}</b><span className="muted" style={{ fontWeight: 500 }}> · position closed</span></div>
+          <div className="line2">{n.message}</div>
+          <div className="meta">{[allScope ? `PSM: ${n.psm}` : '', fmtDateTime(n.createdAt)].filter(Boolean).join(' · ')}</div>
+        </div>
+        <div className="when">
+          <span title={fmtDateTime(n.createdAt)}>{ago(n.createdAt)}</span>
+          {!n.read && <button className="btn ghost sm" onClick={() => markRead([n.id])}>Mark read</button>}
+        </div>
+      </div>
+    );
+  }
+  if (n.type === 'PREP_ASSIGNED' || n.type === 'PREP_RESCHEDULED') {
+    const resched = n.type === 'PREP_RESCHEDULED';
     return (
       <div className={'feed-item tone-warn' + (n.read ? '' : ' unread')}>
         <div className="ico"><Icon name="clock" size={17} /></div>
         <div className="what">
           <div className="line1">
             <button className="link" style={{ color: 'var(--text)' }} onClick={() => n.prepKey && openPrep(n.prepKey)}>{n.candidate || 'Candidate'}</button>
-            <span className="muted" style={{ fontWeight: 500 }}> · {n.company} · interview prep</span>
+            <span className="muted" style={{ fontWeight: 500 }}> · {n.company} · {resched ? 'interview rescheduled' : 'interview prep'}</span>
           </div>
           <div className="line2">{n.mobile ? `${showMobile(n.mobile)} · ` : ''}{n.stage || 'Interview'}{n.next ? <> · <b style={{ fontWeight: 600, color: 'var(--text)' }}>status: {n.next}</b></> : null}</div>
           <div className="meta">{String(n.message || '').replace(/^Prep request: [^·]*· [^—·]*(— )?/, '')}</div>
@@ -281,10 +299,10 @@ function dayLabel(ts: string) {
  * company folded into one row. Click a row to open it (and mark it read).
  */
 const NOTE_GROUPS = [
-  { id: 'prep', label: 'Interview prep', icon: 'clock', types: ['PREP_ASSIGNED'], action: true },
+  { id: 'prep', label: 'Interview prep', icon: 'clock', types: ['PREP_ASSIGNED', 'PREP_RESCHEDULED'], action: true },
   { id: 'tasks', label: 'Shortlisting', icon: 'target', types: ['TASK_ASSIGNED'], action: true },
   { id: 'updates', label: 'Candidate updates', icon: 'refresh', types: ['NEW_APPLICATION', 'STAGE_CHANGE', 'HIRED'], action: false },
-  { id: 'pc', label: 'PC’s companies', icon: 'building', types: ['PC_STAGE'], action: false },
+  { id: 'pc', label: 'PC’s companies', icon: 'building', types: ['PC_STAGE', 'COMPANY_CLOSED'], action: false },
   { id: 'apps', label: 'Applications', icon: 'inbox', types: ['APPLIED', 'APPLIED_SUMMARY', 'NOT_SHORTLISTED'], action: false },
 ] as const;
 const groupOfNote = (n: any) => NOTE_GROUPS.find((g) => (g.types as readonly string[]).includes(n.type))?.id ?? 'updates';
@@ -297,8 +315,13 @@ function describeNote(n: any): { icon: string; tone: string; title: string; sub:
   const stageTone = o === 'Selected' ? ['check', 'good'] : o === 'Rejected' ? ['x', 'bad'] : o === 'OnHold' ? ['clock', 'warn'] : ['refresh', 'neutral'];
   switch (n.type) {
     case 'PREP_ASSIGNED': return { icon: 'clock', tone: 'warn', title: who, sub: `${n.company || ''} · ${n.stage || 'Interview'} prep`, detail: String(n.message || '').replace(/^Prep request: [^·]*· [^—·]*(— )?/, '') };
+    case 'PREP_RESCHEDULED': return { icon: 'clock', tone: 'warn', title: who, sub: `${n.company || ''} · interview rescheduled`, detail: n.message };
     case 'TASK_ASSIGNED': return { icon: 'target', tone: 'info', title: n.company || 'Company', sub: 'new shortlisting task', detail: [n.role, n.next && `deadline ${n.next}`].filter(Boolean).join(' · ') };
     case 'PC_STAGE': return { icon: stageTone[0], tone: stageTone[1], title: who, sub: `${n.company} · PC`, detail: <><b>{n.stage}</b>&nbsp; <Transition prev={n.prev} next={n.next} /></> };
+    case 'COMPANY_CLOSED': {
+      const [ico, tone] = /nxtwave/i.test(n.next || '') ? ['trophy', 'good'] : /other/i.test(n.next || '') ? ['x', 'bad'] : ['building', 'neutral'];
+      return { icon: ico, tone, title: n.company || 'Company', sub: 'position closed', detail: n.message };
+    }
     case 'NEW_APPLICATION': return { icon: 'spark', tone: 'info', title: who, sub: n.company || '', detail: ['Shortlisted', n.role].filter(Boolean).join(' · ') };
     case 'HIRED': return { icon: 'trophy', tone: 'good', title: who, sub: n.company || '', detail: ['Hired', n.role].filter(Boolean).join(' · ') };
     case 'APPLIED': return { icon: 'inbox', tone: 'info', title: who, sub: n.company || '', detail: ['Applied', n.role].filter(Boolean).join(' · ') };
@@ -400,7 +423,7 @@ export function Notifications({ data, openHistory, allScope, markRead }: Common 
     return out;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [all, group, filter, kind, term]);
-  const opener = (n: any) => (n.type === 'PREP_ASSIGNED' && n.prepKey ? () => openPrep(n.prepKey)
+  const opener = (n: any) => ((n.type === 'PREP_ASSIGNED' || n.type === 'PREP_RESCHEDULED') && n.prepKey ? () => openPrep(n.prepKey)
     : n.type === 'TASK_ASSIGNED' && n.taskKey ? () => openTask(n.taskKey)
     : n.mobile && n.type !== 'APPLIED_SUMMARY' ? () => openHistory(n.mobile) : undefined);
   const unreadHere = list.filter((n) => !n.read);

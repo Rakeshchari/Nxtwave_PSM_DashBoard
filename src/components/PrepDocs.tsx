@@ -82,7 +82,7 @@ export function PrepDocPicker({ doc, round, onUse }: { doc: ReturnType<typeof us
     .filter((t) => !t.empty && (!find || plain(t.title).includes(plain(find))))
     .sort((a, b) => Number(sameRound(b.title)) - Number(sameRound(a.title)));
   const allPicked = all.length > 0 && all.every((t) => picked.includes(t.key));
-  const selectAll = () => doc.setPicked(allPicked ? picked.filter((k) => !all.some((t) => t.key === k)) : Array.from(new Set([...picked, ...all.map((t) => t.key)])).slice(0, 15));
+  const selectAll = () => doc.setPicked(allPicked ? picked.filter((k) => !all.some((t) => t.key === k)) : Array.from(new Set([...picked, ...all.map((t) => t.key)])));
 
   return (
     <>

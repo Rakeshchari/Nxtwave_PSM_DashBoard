@@ -209,10 +209,11 @@ export async function applicationsPage(caller: Caller, opts: { viewAs?: string |
 
   const cands = (await q(`select c.mobile, c.name, u.name as psm_name from psm_tracker.candidates c left join psm_tracker.users u on u.email = c.psm_email
                            where c.active = true ${scope === null ? '' : 'and c.psm_email = $1'} order by c.name`, scope === null ? [] : [scope])).rows;
-  const apps = (await q(`select * from psm_tracker.job_applications`)).rows.filter((a) => keys.has(String(a.job_key)));
+  const apps = (await q(`select * from psm_tracker.job_applications order by first_seen_at desc`)).rows.filter((a) => keys.has(String(a.job_key)));
   const snaps = (await q(`select mobile, job_id, current_stage, current_status from psm_tracker.snapshots where source_present = true and job_id <> ''`)).rows;
   const stage = new Map(snaps.map((s) => [`${s.mobile}|${s.job_id}`, [s.current_stage, s.current_status].filter(Boolean).join(': ') || 'Shortlisted']));
   const per = new Map<string, any[]>();
+  // apps is newest-first (first_seen_at desc), so each candidate's list is already most-recently-applied first
   for (const a of apps) {
     const list = per.get(String(a.mobile)) ?? [];
     list.push({ company: a.company, role: a.role, appliedAt: a.applied_at, stage: stage.get(`${a.mobile}|${a.job_id}`) ?? '', notShortlisted: !!a.not_shortlisted_at });

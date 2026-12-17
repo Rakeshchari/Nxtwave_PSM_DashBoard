@@ -73,8 +73,10 @@ export async function getDashboard(caller: Caller, viewAs?: string | null) {
   // Phase 2: shortlisting-task notifications open the task (event id TASK:<task key>:<email>).
   const taskOf = new Map(notes.rows.filter((n) => n.type === 'TASK_ASSIGNED').map((n) => [n.id, String(n.event_id).replace(/^TASK:/, '').replace(/:[^:]*$/, '').replace(/@\d*$/, '')]));
   for (const n of data.notifications) if (taskOf.has(n.id)) n.taskKey = taskOf.get(n.id);
-  // Phase 3: interview-prep notifications open the prep row (event id PREP:<row key>@<born>:<email>).
-  const prepOf = new Map(notes.rows.filter((n) => n.type === 'PREP_ASSIGNED').map((n) => [n.id, String(n.event_id).replace(/^PREP:/, '').replace(/:[^:]*$/, '').replace(/@\d*$/, '')]));
+  // Phase 3: interview-prep notifications open the prep row (event id PREP:<row key>@<born>:<email>,
+  // or PREP_RESCHED:<row key>@<new interview ms>:<email> for a changed interview date).
+  const prepOf = new Map(notes.rows.filter((n) => n.type === 'PREP_ASSIGNED' || n.type === 'PREP_RESCHEDULED')
+    .map((n) => [n.id, String(n.event_id).replace(/^PREP(_RESCHED)?:/, '').replace(/:[^:]*$/, '').replace(/@[^:]*$/, '')]));
   for (const n of data.notifications) if (prepOf.has(n.id)) n.prepKey = prepOf.get(n.id);
   data.tasks = tasks;
   // who is hired where (company sheets' Final Status): marked on the candidate rows so the page can filter on it

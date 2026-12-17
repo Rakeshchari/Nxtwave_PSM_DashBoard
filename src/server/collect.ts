@@ -192,8 +192,10 @@ export async function createDrilldownTab(caller: Caller, key: string, body: any,
   const tab = await writer.addTab(docId, title, lines);
   forgetDoc(docId);
 
-  // the link goes into the interview row (the only cell written)
+  // the link (and, if given, who did the drilldown call) go into the interview row — the only cells written
+  const written: Record<string, string> = { ddLink: tab.url };
+  if (cellText(body?.ddBy)) written.ddBy = cellText(body.ddBy);
   let write: any = null;
-  try { write = ((await submitPrep(caller, key, { ddLink: tab.url }, src, { trusted: true })) as any).write; } catch (e: any) { write = { write_status: 'FAILED', write_error: String(e?.message ?? e) }; }
+  try { write = ((await submitPrep(caller, key, written, src, { trusted: true })) as any).write; } catch (e: any) { write = { write_status: 'FAILED', write_error: String(e?.message ?? e) }; }
   return { url: tab.url, title, newDocument: made, sheet: { status: String(write?.write_status ?? ''), error: String(write?.write_error ?? '') }, createdAt: formatTimestamp() };
 }

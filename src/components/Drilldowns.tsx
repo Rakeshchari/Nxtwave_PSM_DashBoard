@@ -5,6 +5,11 @@ import { ago, api } from '@/lib/client';
 import { Icon } from './icons';
 import { Empty, Modal, colorFor, initials, useToast } from './ui';
 
+// The same lists as the drop-downs of the sheet's drill-down tab (kept in sync with Prep.tsx).
+const DRILL_BY = ['Parinitha', 'Tirupathi', 'Sujatha', 'chandana', 'Pramod', 'Arun', 'Lakshmi', 'Hemanth', 'Ahmed', 'Rakesh'];
+const RSA_BY = ['Ahmed', 'Rakesh', 'Hemanth'];
+const CALL_REMARKS = ['Call Done', "Didn't respond", 'Her voice is not audible', 'Need to call back at 1 PM', 'Not Answering', 'Not reachable', "User didn't remember the interview process", 'Call back', 'Busy', 'Switched off'];
+
 interface Co { key: string; name: string; docs: number; interviews: number }
 interface Tab { key: string; title: string; candidate: string; round: string; link: string; empty: boolean; text: string; remarks: string; docTitle: string }
 interface View { key: string; name: string; linked: number; problems: string[]; docs: { docId: string; title: string; link: string }[]; rounds: string[]; tabs: Tab[] }
@@ -17,14 +22,15 @@ interface Analysis {
 }
 
 export function DrilldownsPage({ stamp }: { stamp: string }) {
-  const [mode, setMode] = useState<'companies' | 'collect'>('companies');
+  const [mode, setMode] = useState<'companies' | 'collect' | 'rsa'>('companies');
   return (
     <div>
       <div className="toolbar" style={{ marginBottom: 6 }}>
         <button className={'chip' + (mode === 'companies' ? ' on' : '')} onClick={() => setMode('companies')}>Company drill-downs</button>
         <button className={'chip' + (mode === 'collect' ? ' on' : '')} onClick={() => setMode('collect')}>Add from a call</button>
+        <button className={'chip' + (mode === 'rsa' ? ' on' : '')} onClick={() => setMode('rsa')}>RSA</button>
       </div>
-      {mode === 'companies' ? <Companies stamp={stamp} /> : <Collect stamp={stamp} />}
+      {mode === 'companies' ? <Companies stamp={stamp} /> : mode === 'collect' ? <Collect stamp={stamp} /> : <RsaCalls stamp={stamp} />}
     </div>
   );
 }
@@ -249,6 +255,7 @@ export function TranscriptModal({ row, onClose, onDone }: { row: CRow; onClose: 
   const [transcript, setTranscript] = useState('');
   const [draft, setDraft] = useState<any>(null);
   const [text, setText] = useState('');
+  const [ddBy, setDdBy] = useState('');
   const [busy, setBusy] = useState('');
   const [problem, setProblem] = useState('');
   const [made, setMade] = useState<any>(null);
@@ -258,7 +265,7 @@ export function TranscriptModal({ row, onClose, onDone }: { row: CRow; onClose: 
   };
   const create = async (newDoc: boolean) => {
     setBusy('create'); setProblem('');
-    try { setMade(await api('POST', `drilldowns/collect/${encodeURIComponent(row.key)}/create`, { text, newDoc })); } catch (e: any) { setProblem(e.message); } finally { setBusy(''); }
+    try { setMade(await api('POST', `drilldowns/collect/${encodeURIComponent(row.key)}/create`, { text, newDoc, ddBy })); } catch (e: any) { setProblem(e.message); } finally { setBusy(''); }
   };
   const noEdit = /^NO_EDIT/.test(problem);
   return (
@@ -280,6 +287,12 @@ export function TranscriptModal({ row, onClose, onDone }: { row: CRow; onClose: 
           <div className="small muted" style={{ margin: '6px 0' }}>Lines starting with “# ” become headings and “- ” become bullets.{draft.dropped ? ` ${draft.dropped} item${draft.dropped === 1 ? '' : 's'} the AI could not back with the transcript ${draft.dropped === 1 ? 'was' : 'were'} left out.` : ''}</div>
           <details><summary className="small">Where each line came from</summary>
             {draft.evidence.map((x: any, i: number) => <div key={i} className="small dd-var"><b>{x.text}</b><br /><span className="muted">“{x.quote}”</span></div>)}</details>
+          <label className="field" style={{ marginTop: 10, maxWidth: 220 }}>Drilldown by
+            <select value={ddBy} onChange={(e) => setDdBy(e.target.value)}>
+              <option value="">—</option>
+              {DRILL_BY.map((o) => <option key={o} value={o}>{o}</option>)}
+            </select>
+          </label>
           {problem && <div className="alert bad" style={{ margin: '10px 0' }}><Icon name="x" size={16} /><div>{problem.replace(/^NO_EDIT:\s*/, '')}</div></div>}
           <div className="crp-links" style={{ marginTop: 12 }}>
             <button className="btn primary" disabled={busy === 'create' || text.trim().length < 20} onClick={() => create(false)}>{busy === 'create' ? 'Adding…' : 'Add as a new tab & fill the link'}</button>
@@ -288,6 +301,117 @@ export function TranscriptModal({ row, onClose, onDone }: { row: CRow; onClose: 
           </div>
           <div className="small muted">Only a new tab is added; existing tabs are never changed. The Drilldown link cell of this interview is the only cell written.</div>
         </>)}
+      </div>
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------------ RSA calls
+const isUrl = (s?: string) => /^https?:\/\//i.test(s || '');
+interface RsaRow {
+  key: string; row: number; candidate: string; mobile: string; company: string; round: string;
+  interviewDate: string; interviewTime: string; rsaBy: string; rsaCallRemarks: string; rsaRemarks: string; links: string;
+  write: { status: string; error: string; at: string; attempts: number; possible: boolean };
+}
+
+function RsaCalls({ stamp }: { stamp: string }) {
+  const toast = useToast();
+  const [rows, setRows] = useState<RsaRow[] | null>(null);
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState<RsaRow | null>(null);
+  const load = () => api('GET', 'rsa').then((d) => setRows(d.rows)).catch((e) => toast(e.message, true));
+  useEffect(() => { load(); }, [stamp]); // eslint-disable-line react-hooks/exhaustive-deps
+  const view = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return (rows ?? []).filter((r) => !t || `${r.candidate} ${r.company} ${r.mobile}`.toLowerCase().includes(t));
+  }, [rows, q]);
+  if (!rows) return <Empty>Loading…</Empty>;
+  const done = rows.filter((r) => r.rsaBy || r.rsaCallRemarks || r.rsaRemarks || r.links).length;
+  return (
+    <div>
+      <div className="toolbar">
+        <input type="search" placeholder="Search candidate, company or mobile number…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+        <span className="spacer" /><span className="small muted">{done} of {rows.length} with an RSA call recorded</span>
+      </div>
+      {!view.length ? <section className="panel"><Empty icon="book">{rows.length ? 'No match.' : 'No interview rows yet.'}</Empty></section> : (
+        <section className="panel">
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Candidate</th><th>Company</th><th>Round</th><th>Interview</th><th>RSA call by</th><th>Call remarks</th><th /></tr></thead>
+              <tbody>
+                {view.slice(0, 300).map((r) => (
+                  <tr key={r.key} className="click" onClick={() => setOpen(r)}>
+                    <td><b style={{ fontWeight: 600 }}>{r.candidate || '—'}</b><div className="small muted">{r.mobile}</div></td>
+                    <td>{r.company}</td><td>{r.round || '—'}</td>
+                    <td className="small">{[r.interviewDate, r.interviewTime].filter(Boolean).join(', ') || '—'}</td>
+                    <td className="small">{r.rsaBy || <span className="muted">—</span>}</td>
+                    <td className="small">{r.rsaCallRemarks || <span className="muted">—</span>}</td>
+                    <td style={{ textAlign: 'right' }}><span className="small muted">Edit</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {view.length > 300 && <div className="small muted" style={{ marginTop: 8 }}>Showing the latest 300 of {view.length}. Search to narrow it down.</div>}
+        </section>
+      )}
+      {open && <RsaModal row={open} onClose={() => setOpen(null)} onSaved={load} />}
+    </div>
+  );
+}
+
+function RsaModal({ row, onClose, onSaved }: { row: RsaRow; onClose: () => void; onSaved: () => void }) {
+  const toast = useToast();
+  const [form, setForm] = useState({ rsaBy: row.rsaBy, rsaCallRemarks: row.rsaCallRemarks, rsaRemarks: row.rsaRemarks, links: row.links });
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof form) => (e: any) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const changed = (Object.keys(form) as (keyof typeof form)[]).filter((k) => (form[k] ?? '') !== (row[k] ?? ''));
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!changed.length) return;
+    setBusy(true);
+    try {
+      const body: Record<string, string> = {}; changed.forEach((k) => { body[k] = form[k] ?? ''; });
+      const r = await api('POST', `rsa/${encodeURIComponent(row.key)}/submit`, body);
+      const w = r.write;
+      toast(w?.write_status === 'WRITTEN' ? `Updated in the sheet (row ${row.row})` : w?.write_status === 'PENDING' ? 'Saved — it will be written to the sheet as soon as access allows' : `Saved, but not written: ${w?.write_error}`, w?.write_status === 'FAILED');
+      onSaved(); onClose();
+    } catch (err: any) { toast(err.message, true); } finally { setBusy(false); }
+  };
+  return (
+    <Modal onClose={onClose}>
+      <div className="crp-detail">
+        <div className="crp-head"><div style={{ minWidth: 0 }}><h3 style={{ margin: 0 }}>{row.candidate || 'Candidate'}</h3><div className="muted">{[row.company, row.round, row.mobile].filter(Boolean).join(' · ')}</div></div></div>
+        <form onSubmit={submit}>
+          <div className="pm-grid">
+            <label className="field">RSA call by
+              <select value={form.rsaBy} onChange={set('rsaBy')}>
+                <option value="">—</option>
+                {form.rsaBy && !RSA_BY.includes(form.rsaBy) && <option value={form.rsaBy}>{form.rsaBy}</option>}
+                {RSA_BY.map((o) => <option key={o} value={o}>{o}</option>)}
+              </select>
+            </label>
+            <label className="field">Call remarks on RSA
+              <select value={form.rsaCallRemarks} onChange={set('rsaCallRemarks')}>
+                <option value="">—</option>
+                {form.rsaCallRemarks && !CALL_REMARKS.includes(form.rsaCallRemarks) && <option value={form.rsaCallRemarks}>{form.rsaCallRemarks}</option>}
+                {CALL_REMARKS.map((o) => <option key={o} value={o}>{o}</option>)}
+              </select>
+            </label>
+            <label className="field full">RSA remarks
+              <textarea rows={3} value={form.rsaRemarks} onChange={set('rsaRemarks')} /></label>
+            <label className="field full">Links
+              <span className="pm-row">
+                <input type="text" value={form.links} onChange={set('links')} placeholder="https://…" />
+                {isUrl(form.links.trim()) && <a className="btn ghost" href={form.links.trim()} target="_blank" rel="noreferrer">Open ↗</a>}
+              </span>
+            </label>
+          </div>
+          <div className="crp-links" style={{ marginTop: 12 }}>
+            <button className="btn primary" disabled={!changed.length || busy}>{busy ? 'Updating…' : 'Update the sheet'}</button>
+            <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
+          </div>
+        </form>
       </div>
     </Modal>
   );

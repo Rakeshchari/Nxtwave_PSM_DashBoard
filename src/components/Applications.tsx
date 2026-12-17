@@ -2,7 +2,7 @@
 /** Which assigned candidates applied to which companies: "5 of 14 December companies". */
 import { useEffect, useMemo, useState } from 'react';
 import { api, showMobile } from '@/lib/client';
-import { Empty, Person, useToast } from './ui';
+import { Empty, Modal, Person, useToast } from './ui';
 
 interface App { company: string; role: string; appliedAt: string; stage: string; notShortlisted: boolean }
 interface Cand { mobile: string; name: string; psm: string; applications: App[] }
@@ -17,6 +17,7 @@ export function ApplicationsPage({ scopeAs, openHistory, stamp }: { scopeAs: str
   const [q, setQ] = useState('');
   const [company, setCompany] = useState('');
   const [show, setShow] = useState<'all' | 'applied' | 'none'>('all');
+  const [more, setMore] = useState<Cand | null>(null);
 
   useEffect(() => {
     const p = new URLSearchParams();
@@ -62,13 +63,33 @@ export function ApplicationsPage({ scopeAs, openHistory, stamp }: { scopeAs: str
               <td><Person name={c.name} sub={[showMobile(c.mobile), c.psm || 'Unassigned'].filter(Boolean).join(' · ')} /></td>
               <td className="tnum"><b>{c.applications.length}</b> <span className="muted">of {res.total}</span></td>
               <td>{c.applications.length ? (
-                <div className="tags">{c.applications.map((a, i) => (
-                  <span key={i} className="tag" title={[a.role, a.appliedAt && `applied ${a.appliedAt}`].filter(Boolean).join(' · ')}>
-                    {a.company}{a.stage ? ` · ${a.stage}` : a.notShortlisted ? ' · not shortlisted' : ''}</span>))}</div>
+                <div className="tags">
+                  {c.applications.slice(0, 3).map((a, i) => <ApplicationTag key={i} a={a} />)}
+                  {c.applications.length > 3 && (
+                    <button type="button" className="tag link" onClick={(e) => { e.stopPropagation(); setMore(c); }}>
+                      +{c.applications.length - 3} more
+                    </button>
+                  )}
+                </div>
               ) : <span className="muted">—</span>}</td>
             </tr>))}</tbody>
         </table></div>
       )}
+      {more && (
+        <Modal onClose={() => setMore(null)} narrow>
+          <h3 style={{ marginTop: 0 }}>{more.name}</h3>
+          <div className="small muted" style={{ marginBottom: 10 }}>{more.applications.length} compan{more.applications.length === 1 ? 'y' : 'ies'} applied to, latest first</div>
+          <div className="tags">{more.applications.map((a, i) => <ApplicationTag key={i} a={a} />)}</div>
+        </Modal>
+      )}
     </>
+  );
+}
+
+function ApplicationTag({ a }: { a: App }) {
+  return (
+    <span className="tag" title={[a.role, a.appliedAt && `applied ${a.appliedAt}`].filter(Boolean).join(' · ')}>
+      {a.company}{a.stage ? ` · ${a.stage}` : a.notShortlisted ? ' · not shortlisted' : ''}
+    </span>
   );
 }

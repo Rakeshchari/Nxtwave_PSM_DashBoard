@@ -5,7 +5,7 @@
  * ONE row per person per day in the team's day-plan sheet (tab "> 8", columns Date · Start & Finish time · Owner ·
  * Company Name · Agenda · Any other details · Completion Status · Completion Remarks):
  *   - Agenda  : one line per entry ("Mock interview – NK Securities – 3 candidates"), in time order
- *   - Time    : one line per entry with the DURATION of that entry ("1h", "2h"), aligned with the Agenda lines
+ *   - Time    : one line per entry with the CLOCK RANGE of that entry ("10:00-11:00"), aligned with the Agenda lines
  *   - Company : the companies of the day, comma separated
  *   - Status / Remarks: written when the PSM presses "Day done"
  * The row of the person+day is found again on every write (rows may be sorted or inserted by hand); if there is none, one is
@@ -197,7 +197,7 @@ async function doWriteDay(email: string, day: string, src?: SheetSource): Promis
       }
       const agendaMine = entries.map(entryLine);
       // entries without times show a dash so the lines stay level with the Agenda lines; no times at all = nothing written
-      const timeMine = entries.some((e) => e.start_min != null && e.end_min != null) ? entries.map((e) => (e.start_min != null && e.end_min != null ? showDuration(e.end_min - e.start_min) : '–')) : [];
+      const timeMine = entries.some((e) => e.start_min != null && e.end_min != null) ? entries.map((e) => (e.start_min != null && e.end_min != null ? `${showHM(e.start_min)}-${showHM(e.end_min)}` : '–')) : [];
       const companyMine = uniq(entries.map((e) => cellText(e.company)));
 
       const agenda = mergeCell(isNew ? '' : cell(row, cols.agenda), log.written_agenda, agendaMine);

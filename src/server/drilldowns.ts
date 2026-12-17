@@ -65,7 +65,10 @@ Write a preparation document in Markdown with these sections:
 4. Project and HR questions.
 5. Preparation plan: what to revise first.
 
-Use only what is in the drill-downs. Do not invent questions the company asked. Do not name the earlier candidates.`;
+Use only what is in the drill-downs. Do not invent questions the company asked. Do not name the earlier candidates.
+However many drill-downs you are given, synthesize: group repeated questions together instead of listing every
+occurrence, and keep the whole document to roughly 5-7 pages. Prefer naming a pattern ("asked in 6 of 9 drill-downs")
+over quoting every instance of it.`;
 
 export async function getPrompt() {
   const saved = await getSetting(S.PREP_PROMPT);
@@ -162,14 +165,15 @@ export const redact = (text: string) => text
   .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[email]')
   .replace(/(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\d)/g, '[phone]');
 
-const MAX_TABS = 15;
-const MAX_CHARS = 300_000;
+// No cap on how many drill-downs can be ticked; MAX_CHARS is only a technical backstop so an extreme
+// selection fails with a clear message instead of a slow or broken AI call (Gemini's context window is
+// far bigger than this; this just keeps every selection comfortably inside it).
+const MAX_CHARS = 900_000;
 
 export async function generatePrepDoc(caller: Caller, rowKey: string, body: any, f?: typeof fetch) {
   const row = await loadRow(caller, rowKey);
   const wanted: string[] = Array.isArray(body?.tabs) ? Array.from(new Set<string>(body.tabs.map(String))) : [];
   if (!wanted.length) throw badRequest('Tick at least one past drill-down.');
-  if (wanted.length > MAX_TABS) throw badRequest(`Tick at most ${MAX_TABS} drill-downs.`);
   const { docs, problems } = await readCompanyDocs(row.company_name);
   // only tabs of this company's own Docs can be picked
   const all = new Map<string, DocTab>();
@@ -186,7 +190,7 @@ export async function generatePrepDoc(caller: Caller, rowKey: string, body: any,
     ['Interview date', fields.interviewDate], ['Candidate being prepared', row.candidate_name],
   ].filter(([, v]) => cellText(v)).map(([k, v]) => `${k}: ${cellText(v)}`);
   const input = redact(`${facts.join('\n')}\n\n${picked.map((t, i) => `===== Past drill-down ${i + 1}: ${t.title} =====\n${t.text.trim()}`).join('\n\n')}`);
-  if (input.length > MAX_CHARS) throw badRequest('The selected drill-downs are too long together. Tick fewer.');
+  if (input.length > MAX_CHARS) throw badRequest(`The selected drill-downs are too long together (${picked.length} ticked). Tick fewer.`);
 
   const out = await generateText((await getPrompt()).prompt, input, f);
   const id = 'PD-' + crypto.randomBytes(8).toString('hex');

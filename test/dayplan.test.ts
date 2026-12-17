@@ -35,12 +35,12 @@ test('first entry creates the row; the second goes into the same row with its ow
   const r1 = await expectOk(w.api('psm1@example.com', 'POST', 'dayplan/entries', E('Mock interview', '10:00', '11:00', { company: 'NK Securities', count: 3 })));
   assert.equal(r1.writeResult.status, 'WRITTEN');
   assert.equal(sheet().length, 3);
-  assert.deepEqual([sheet()[2][2], sheet()[2][1], sheet()[2][3], sheet()[2][4]], ['PSM 1', '1h', 'NK Securities', 'Mock interview – NK Securities – 3 candidates']);
+  assert.deepEqual([sheet()[2][2], sheet()[2][1], sheet()[2][3], sheet()[2][4]], ['PSM 1', '10:00-11:00', 'NK Securities', 'Mock interview – NK Securities – 3 candidates']);
 
   const r2 = await expectOk(w.api('psm1@example.com', 'POST', 'dayplan/entries', E('Shortlisting', '15:00', '17:00', { company: 'Zoho' })));
   assert.equal(r2.totalMinutes, 180);
   assert.equal(sheet().length, 3, 'same row, no second row');
-  assert.equal(sheet()[2][1], '1h\n2h');
+  assert.equal(sheet()[2][1], '10:00-11:00\n15:00-17:00');
   assert.equal(sheet()[2][3], 'NK Securities, Zoho');
   assert.equal(sheet()[2][4], 'Mock interview – NK Securities – 3 candidates\nShortlisting – Zoho');
   assert.equal(JSON.stringify(sheet()[1]), before, 'another person’s row is untouched');
@@ -51,13 +51,13 @@ test('an entry logged later in time but earlier in the day sorts into place; edi
   await expectOk(w.api('psm1@example.com', 'POST', 'dayplan/entries', E('Shortlisting', '15:00', '17:00')));
   const r = await expectOk(w.api('psm1@example.com', 'POST', 'dayplan/entries', E('Prep call', '10:00', '10:45', { company: 'Acme', count: 1 })));
   assert.equal(sheet()[1][4], 'Prep call – Acme – 1 candidate\nShortlisting');
-  assert.equal(sheet()[1][1], '45m\n2h');
+  assert.equal(sheet()[1][1], '10:00-10:45\n15:00-17:00');
   const id = r.entries[0].id;
   await expectOk(w.api('psm1@example.com', 'POST', `dayplan/entries/${id}/update`, E('Prep call', '10:00', '11:30', { company: 'Acme', count: 2 })));
-  assert.equal(sheet()[1][1], '1h 30m\n2h');
+  assert.equal(sheet()[1][1], '10:00-11:30\n15:00-17:00');
   assert.equal(sheet()[1][4], 'Prep call – Acme – 2 candidates\nShortlisting');
   await expectOk(w.api('psm1@example.com', 'POST', `dayplan/entries/${id}/delete`));
-  assert.equal(sheet()[1][4], 'Shortlisting'); assert.equal(sheet()[1][1], '2h'); assert.equal(sheet()[1][3], '');
+  assert.equal(sheet()[1][4], 'Shortlisting'); assert.equal(sheet()[1][1], '15:00-17:00'); assert.equal(sheet()[1][3], '');
 });
 
 test('text typed by hand in the row is kept; the row is found by name and date', async () => {
@@ -65,7 +65,7 @@ test('text typed by hand in the row is kept; the row is found by name and date',
   await expectOk(w.api('psm1@example.com', 'POST', 'dayplan/entries', E('RSA', '12:00', '13:00', { company: 'Beta', count: 2 })));
   assert.equal(sheet().length, 2, 'used the existing row');
   assert.equal(sheet()[1][4], 'Started with a team call\nRSA – Beta – 2 candidates');
-  assert.equal(sheet()[1][1], '\n1h');
+  assert.equal(sheet()[1][1], '\n12:00-13:00');
   await expectOk(w.api('psm1@example.com', 'POST', 'dayplan/entries', E('Other', '14:00', '14:30', { note: 'misc' })));
   assert.equal(sheet()[1][4], 'Started with a team call\nRSA – Beta – 2 candidates\nOther – misc');
 });
@@ -113,6 +113,6 @@ test('times are optional: entries without times write only the task; a dash keep
   assert.equal(sheet()[1][1] ?? '', '');
   await expectOk(w.api('psm1@example.com', 'POST', 'dayplan/entries', E('Shortlisting', '15:00', '17:00')));
   assert.equal(sheet()[1][4], 'Shortlisting\nRSA – Beta – 2 candidates');
-  assert.equal(sheet()[1][1], '2h\n–');
+  assert.equal(sheet()[1][1], '15:00-17:00\n–');
   assert.equal((await w.api('psm1@example.com', 'POST', 'dayplan/entries', { kind: 'Other', start: '10:00' })).status, 400);
 });

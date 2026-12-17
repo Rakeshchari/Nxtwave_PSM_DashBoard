@@ -401,6 +401,27 @@ export async function submitTask(caller: Caller, key: string, body: TaskInput, s
   return getTask(caller, key);
 }
 
+/**
+ * For a task someone else finished shortlisting (the assigned PSM ran out of time): marks it Delivered right
+ * now, without requiring Input / Output / Logic. If nothing was ever submitted, Input/Output/Logic are kept
+ * exactly as the sheet already has them (so the write-back touches only the Delivered cell); a submission
+ * already waiting to be written is left untouched.
+ */
+export async function markTaskDone(caller: Caller, key: string, src: SheetSource = sheetSource()) {
+  const t = await loadTask(caller, key);
+  const now = formatTimestamp();
+  await q(
+    `update psm_tracker.tasks set
+       sub_input = coalesce(nullif(sub_input, ''), sheet_input), sub_output = coalesce(nullif(sub_output, ''), sheet_output),
+       sub_logic = coalesce(nullif(sub_logic, ''), sheet_logic), sub_delivered = $2,
+       submitted_by = $3, submitted_at = $4, write_status = 'PENDING', write_error = '', write_attempts = 0
+     where task_key = $1`,
+    [key, now, caller.email, now]);
+  await audit(key, 'DONE', caller.email, { delivered: now, before: { input: t.sheet_input, output: t.sheet_output, logic: t.sheet_logic, delivered: t.sheet_delivered } });
+  await writeTask(key, src);
+  return getTask(caller, key);
+}
+
 // ------------------------------------------------------------------ unique sub-sheet in the internal sheet
 
 /** "Acme Corp" + 2026-12-04 + code → Acme-Corp_2026-12-04_k7x2 (letters, digits, - and _ only; well under Sheets' 100-character limit). */
