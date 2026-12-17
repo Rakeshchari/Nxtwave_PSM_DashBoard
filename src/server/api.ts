@@ -122,7 +122,6 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
   }
 
   if (a === 'applications' && !b && m === 'GET') return ok(await applicationsPage(me, { viewAs: req.query.get('viewAs'), month: req.query.get('month') }));
-  if (a === 'mycompanies' && b === 'stats' && m === 'GET') return ok({ stats: await pipeline.companyStatsList() });
   if (a === 'mycompanies' && m === 'GET') return ok(await pipeline.myCompanies(me, req.query.get('viewAs')));
   if (a === 'crp' && b && c === 'pipeline' && m === 'GET') return ok(await pipeline.companyPipeline(decodeURIComponent(b), { force: req.query.get('fresh') === '1', stale: req.query.get('saved') === '1' }));
   if (a === 'crp' && m === 'GET') {

@@ -72,7 +72,7 @@ test('groupsOf: Launchpad is Launchpad only; Edge form, Eligible Students, alter
   assert.deepEqual(r.applicants, { edge: 1, academy: 1, launchpad: 1, external: 0, total: 3 }); // eligible-only people did not apply
 });
 
-test('background refresh: reads a never-read company, skips it while its sheet is unchanged, the list shows the saved numbers', async () => {
+test('background refresh: reads a never-read company, skips it while its sheet is unchanged, and saves the numbers for the company pop-up', async () => {
   const w = await world();
   const SHEET = 'companysheet_refresh_0000000000000000000';
   await w.sql(`insert into psm_tracker.crp_companies (key, row_no, company, role, job_id, ise, stage, links) values ('k2', 6, 'Beta', 'SDE', 'J2', 'Akanksha', 'Interview in progress', $1)`,
@@ -80,8 +80,8 @@ test('background refresh: reads a never-read company, skips it while its sheet i
   await w.sql(`update psm_tracker.users set pc_names = 'Akanksha' where email = 'psm1@example.com'`);
   w.src.add(SHEET, [{ title: 'Batch 1', values: ROWS }]);
   assert.equal((await refreshPipelines(w.src)).read, 1, 'never read → read');
-  const list: any = await expectOk(w.api('psm1@example.com', 'GET', 'mycompanies/stats'));
-  assert.equal(list.stats.k2.candidates, 4);
+  const saved = (await w.sql(`select data from psm_tracker.company_stats where stats_key like 'pipe5|%'`))[0];
+  assert.equal(JSON.parse(saved.data).candidates, 4);
   // saved 3 minutes ago, sheet not modified since → only touched, not read again
   await w.sql(`update psm_tracker.company_stats set checked_at = '2000-01-01 00:00:00' where stats_key like 'pipe5|%'`);
   assert.equal((await refreshPipelines(w.src)).read, 0, 'unchanged sheet → no read');

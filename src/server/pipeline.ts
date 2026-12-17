@@ -217,21 +217,7 @@ export async function companyPipeline(key: string, opts: { src?: SheetSource; fo
   }
 }
 
-// ------------------------------------------------------------------ saved numbers for the list, and the background refresh
-/** What the list shows per company, from the saved numbers only (no sheet is read here). */
-export async function companyStatsList() {
-  const rows = (await q(`select key, links, job_id from psm_tracker.crp_companies where present`)).rows;
-  const saved = new Map((await q(`select stats_key, data, checked_at from psm_tracker.company_stats where stats_key like 'pipe5|%'`)).rows.map((r) => [String(r.stats_key), r]));
-  const out: Record<string, unknown> = {};
-  for (const r of rows) {
-    const s = saved.get(pipeKey(r));
-    if (!s) continue;
-    let d: any; try { d = JSON.parse(String(s.data)); } catch { continue; }
-    out[String(r.key)] = { checkedAt: String(s.checked_at), candidates: d.candidates, inProcess: d.inProcess, applicants: d.applicants ?? null, rounds: d.rounds ?? [] };
-  }
-  return out;
-}
-
+// ------------------------------------------------------------------ the background refresh
 let refreshing = false;
 /**
  * Keeps the saved numbers up to date without anyone opening a pop-up: companies of the ISEs linked to a user, those in the

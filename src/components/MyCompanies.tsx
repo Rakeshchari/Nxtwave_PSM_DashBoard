@@ -26,11 +26,8 @@ export function MyCompaniesPage({ scopeAs, stamp }: { scopeAs: string; stamp: st
   const [filter, setFilter] = useState('pipe');
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<string | null>(null);
-  const [stats, setStats] = useState<Record<string, any>>({});
 
   useEffect(() => { api('GET', `mycompanies${scopeAs ? `?viewAs=${encodeURIComponent(scopeAs)}` : ''}`).then((m) => { setMine(m); setIse((x) => x || m.mine[0] || m.ises[0]?.name || ''); }).catch((e) => toast(e.message, true)); }, [scopeAs, toast]);
-  // the saved numbers (kept up to date by the server whenever a sheet changes): no sheet is read here
-  useEffect(() => { api('GET', 'mycompanies/stats').then((d) => setStats(d.stats ?? {})).catch(() => null); }, [stamp]);
   useEffect(() => { api('GET', 'crp').then((d) => setRows(d.companies)).catch((e) => toast(e.message, true)); }, [stamp, toast]);
 
   const ofIse = useMemo(() => (rows ?? []).filter((r) => !ise || r.ise.toLowerCase().includes(ise.split(',')[0].trim().toLowerCase())), [rows, ise]);
@@ -61,7 +58,7 @@ export function MyCompaniesPage({ scopeAs, stamp }: { scopeAs: string; stamp: st
         <section className="panel">
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Company</th><th>Role</th><th>Stage</th><th>Candidates</th><th>CTC</th><th>Openings</th><th>Month</th></tr></thead>
+              <thead><tr><th>Company</th><th>Role</th><th>Stage</th><th>CTC</th><th>Openings</th><th>Month</th></tr></thead>
               <tbody>
                 {view.map((r) => (
                   <tr key={r.key} className="click" onClick={() => setOpen(r.key)}>
@@ -70,7 +67,6 @@ export function MyCompaniesPage({ scopeAs, stamp }: { scopeAs: string; stamp: st
                       <b style={{ fontWeight: 600 }}>{r.company || '—'}</b></span></td>
                     <td>{r.role || '—'}</td>
                     <td><Pill label={r.stage} kind={stageKind(r.stage)} /></td>
-                    <td>{stats[r.key] ? <b className="tnum">{stats[r.key].candidates}</b> : '—'}</td>
                     <td className="tnum">{ctcText(r.ctc)}</td>
                     <td className="tnum">{r.openings || '—'}</td>
                     <td className="small">{[r.month, r.week].filter(Boolean).join(' · ') || '—'}</td>
