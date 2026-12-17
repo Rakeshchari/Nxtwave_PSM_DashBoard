@@ -237,7 +237,7 @@ function Collect({ stamp }: { stamp: string }) {
                     <td style={{ textAlign: 'right' }}>
                       <span style={{ display: 'inline-flex', gap: 6 }}>
                         {r.ddLink && <a className="btn ghost sm" href={r.ddLink} target="_blank" rel="noreferrer"><Icon name="book" size={14} /> Open</a>}
-                        <button className="btn sm" onClick={() => setOpen(r)}><Icon name="plus" size={14} /> {r.ddLink ? 'Add another' : 'Add from call'}</button>
+                        <button className="btn sm" onClick={() => setOpen(r)}><Icon name="plus" size={14} /> {r.ddLink ? 'Add a call with drilldown' : 'Add from call'}</button>
                       </span>
                     </td>
                   </tr>
