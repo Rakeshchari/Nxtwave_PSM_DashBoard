@@ -88,7 +88,8 @@ interface Entry { id: string; email: string; day: string; kind: string; company:
 export function entryLine(e: Pick<Entry, 'kind' | 'company' | 'item_count' | 'note'>): string {
   const unit = UNITS[e.kind];
   const count = e.item_count ? `${e.item_count}${unit ? ' ' + unit[e.item_count === 1 ? 0 : 1] : ''}` : '';
-  return [e.kind, cellText(e.company), count, cellText(e.note).replace(/\s*\n+\s*/g, ' ')].filter(Boolean).join(' – ');
+  // the note can be several lines (several things done in the same time slot): joined into this one Agenda line, comma separated
+  return [e.kind, cellText(e.company), count, cellText(e.note).replace(/\s*\n+\s*/g, ', ')].filter(Boolean).join(' – ');
 }
 
 const uniq = (list: string[]) => { const seen = new Set<string>(); return list.filter((x) => { const k = x.toLowerCase(); if (!x || seen.has(k)) return false; seen.add(k); return true; }); };

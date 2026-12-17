@@ -21,6 +21,7 @@ async function setup(rows: string[][] = [], configured = true) {
 test('helpers: lines, durations, dates, header, merge', () => {
   assert.equal(entryLine({ kind: 'Mock interview', company: 'NK Securities', item_count: 3, note: '' }), 'Mock interview – NK Securities – 3 candidates');
   assert.equal(entryLine({ kind: 'Screening calls', company: '', item_count: 1, note: 'late' }), 'Screening calls – 1 call – late');
+  assert.equal(entryLine({ kind: 'Other', company: '', item_count: null, note: '1. did X\n2. did Y\n\n3. did Z' }), 'Other – 1. did X, 2. did Y, 3. did Z');
   assert.equal(showDuration(120), '2h'); assert.equal(showDuration(90), '1h 30m'); assert.equal(showDuration(45), '45m');
   assert.equal(dayOfCell('1-Oct-2026'), '2026-10-01'); assert.equal(dayOfCell('2026-10-01'), '2026-10-01'); assert.equal(dayOfCell('46296'), '2026-10-01'); assert.equal(dayOfCell('hello'), '');
   assert.deepEqual(findDayCols([HEADER]), { header: 1, date: 1, time: 2, owner: 3, company: 4, agenda: 5, details: 6, status: 7, remarks: 8 });
