@@ -15,11 +15,11 @@ const HEADER = ['Product', 'Date of entry', 'PC', 'Interview Date', 'Interview T
   'HubSpot Link', '', 'Company Interview Mode', 'Meeting link ', 'Interview Recording Link', 'Transcript Link', 'Drilldown link', 'Completion Date & Time',
   'Drilldown by', 'Call Remarks', 'Remarks', 'Master Sheet Updation', 'RSA CALL by', 'Call Remarks on RSA', 'RSA Remarks', 'Links ', 'PC', 'CRM'];
 const at = (h: string) => HEADER.findIndex((x) => x.replace(/\s+/g, ' ').trim() === h);
-function row(candidate: string, mobile: string, status: string, link = '') {
+function row(candidate: string, mobile: string, status: string, link = '', by = '') {
   const r = HEADER.map(() => '');
   const set = (h: string, v: string) => { r[at(h)] = v; };
   set('Interview Date', 'Dec 4, 2026'); set('Company Name', 'Simplismart'); set('Candidate Name', candidate); set('Candidate Mobile No', mobile); set('Round Category', 'TR2');
-  set("Candidate's Status", status); set('PC', 'Akanksha'); set('Drilldown link', link);
+  set("Candidate's Status", status); set('PC', 'Akanksha'); set('Drilldown link', link); set('Prep given by', by);
   return r;
 }
 const TRANSCRIPT = 'PSM: So what did they ask you in the second round? Candidate: First they asked me to design an order management system for a restaurant and write the code. '
@@ -77,6 +77,23 @@ test('only the company PSM; invented items are dropped; one new tab; only the li
   } finally {
     setTabWriter(null); setDocReader(null); delete process.env.MISTRAL_API_KEY;
   }
+});
+
+test('a row assigned to a PSM shows in their call list even when they do not follow that company\'s ISE', async () => {
+  const w = await world();
+  await w.sql(`insert into psm_tracker.settings (key, value) values ('task_sheet_id', $1)`, [SHEET]);
+  // "Zeta" has an ISE psm1 does not follow (psm1 follows 'Akanksha', not 'Priya'), but psm1 is named "Prep given by"
+  const zeta = HEADER.map(() => '');
+  const set = (h: string, v: string) => { zeta[at(h)] = v; };
+  set('Interview Date', 'Dec 4, 2026'); set('Company Name', 'Zeta'); set('Candidate Name', 'Nitin'); set('Candidate Mobile No', '9876500009');
+  set('Round Category', 'TR2'); set("Candidate's Status", 'Rejected'); set('PC', 'Priya'); set('Prep given by', 'PSM 1');
+  w.src.add(SHEET, [{ title: TAB, values: [HEADER, zeta] }]);
+  await runSync({ mode: 'full' });
+  await w.sql(`update psm_tracker.users set pc_names = 'Akanksha' where email = 'psm1@example.com'`);
+  const me = { email: 'psm1@example.com', name: 'PSM 1', role: 'PSM' } as any;
+  const other = { email: 'psm2@example.com', name: 'PSM 2', role: 'PSM' } as any;
+  assert.deepEqual((await collectList(me)).rows.map((r) => r.candidate), ['Nitin']);
+  assert.deepEqual((await collectList(other)).rows, []);
 });
 
 test('docTabPlan: one insert, bold headings, bullets', () => {

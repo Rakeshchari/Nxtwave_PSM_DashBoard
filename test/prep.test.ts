@@ -98,6 +98,24 @@ test('first read is history; a later "Prep given by" notifies that PSM once, wit
   assert.equal(d.prep.open, 2, 'Old One and Fresh still need prep; Done is marked given');
 });
 
+test('a row inserted in the middle shifts a later row into an already-scanned slot: the new occupant is never lost', async () => {
+  const w = await setup([row('A', '9876500001', 'Co1', 'PSM 1'), row('B', '9876500002', 'Co1', 'PSM 2')]);
+  await runSync({ mode: 'full' }); // baseline: both already counted as told
+  assert.deepEqual((await prepNotes(w, 'psm2@example.com')).length, 0);
+
+  // a new row is inserted between A and B: B shifts from row 3 into what used to be its own slot one row down
+  w.at(5); w.edit(SHEET, TAB, [HEADER, row('A', '9876500001', 'Co1', 'PSM 1'), row('C', '9876500003', 'Co1', 'PSM 3'), row('B', '9876500002', 'Co1', 'PSM 2')]);
+  const r1 = await runSync({ mode: 'quick' });
+  assert.ok(r1.prep!.warnings.some((w2) => /rows were moved/.test(w2)), r1.prep!.warnings.join(' | '));
+
+  // C (the new occupant of row 3) is not silently dropped
+  assert.equal((await prepNotes(w, 'psm3@example.com')).length, 1);
+  const all = await expectOk(w.api('admin@example.com', 'GET', 'prep'));
+  assert.deepEqual(all.rows.map((x: any) => x.candidate).sort(), ['A', 'B', 'C']);
+  // B is still tracked (now under row 4's key), not lost — even if it costs one repeat notice
+  assert.equal((await prepNotes(w, 'psm2@example.com')).length, 1);
+});
+
 const reschedNotes = (w: any, email: string) =>
   w.sql(`select candidate_name, company_name, message from psm_tracker.notifications where type = 'PREP_RESCHEDULED' and psm_email = $1 order by id`, [email]);
 

@@ -57,12 +57,14 @@ export async function collectList(caller: Caller, viewAs?: string | null) {
   const target = caller.role === 'ADMIN' && viewAs ? viewAs : caller.role === 'ADMIN' ? '' : caller.email;
   const names = target ? await pcNamesOf(target) : [];
   const maps = await iseMaps();
-  const rows = (await q(`select row_key, candidate_name, company_name, interview_ms, fields_json from psm_tracker.prep_rows where present = true order by interview_ms desc nulls last, sheet_row desc limit 3000`)).rows;
+  const rows = (await q(`select row_key, candidate_name, company_name, interview_ms, fields_json, assigned_emails from psm_tracker.prep_rows where present = true order by interview_ms desc nulls last, sheet_row desc limit 3000`)).rows;
   const out = [];
   for (const r of rows) {
     const f = parse(r.fields_json);
     const ise = iseOfRow(f, String(r.company_name), maps);
-    if (target && !(ise && names.some((n) => matchesPc(ise, n)))) continue;
+    // a row the caller gave the prep for belongs in their list even when they don't follow that company's ISE
+    const assignedToMe = !!target && String(r.assigned_emails ?? '').toLowerCase().includes(`,${target.toLowerCase()},`);
+    if (target && !assignedToMe && !(ise && names.some((n) => matchesPc(ise, n)))) continue;
     if (!target && !ise) continue;
     out.push({
       key: String(r.row_key), candidate: cellText(r.candidate_name), company: cellText(r.company_name), round: f.round ?? '', interviewDate: f.interviewDate ?? '', status: f.status ?? '',

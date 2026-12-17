@@ -228,10 +228,12 @@ export async function syncPrep(src: SheetSource = sheetSource(), force = false):
       const v = r.v;
       const mobile = normalizeMobile(v.mobile).value || cellText(v.mobile);
       let prev = existing.get(r.key);
-      const isNew = r.row > last;
       if (prev && !sameIdentity(prev, v)) {
-        if (isNew) { await q(`delete from psm_tracker.prep_rows where row_key = $1`, [r.key]); existing.delete(r.key); prev = undefined; } // row deleted, another interview added in its place
-        else { out.warnings.push(`Row ${r.row} now shows another candidate than before — rows were moved; not updated.`); continue; }
+        // whoever is really at this row now must never be silently dropped (this used to happen whenever rows were
+        // inserted/removed in the middle of the sheet, not just appended at the bottom): adopt it as a fresh row.
+        // A pure re-sort of the same candidate can cost one duplicate "assigned" notice — better than going unseen.
+        out.warnings.push(`Row ${r.row} now shows another candidate than before — rows were moved; re-read as new.`);
+        await q(`delete from psm_tracker.prep_rows where row_key = $1`, [r.key]); existing.delete(r.key); prev = undefined;
       }
       seen.add(r.key);
       const emails = who.emails(v.prepBy);
