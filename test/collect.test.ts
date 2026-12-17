@@ -73,7 +73,11 @@ test('only the company PSM; invented items are dropped; one new tab; only the li
     const cells = w.src.writes.flatMap((x: any) => x.cells ?? [x]);
     assert.equal(cells.length, 1, 'only the Drilldown link cell');
     assert.equal(String(cells[0].value), done.url);
-    await assert.rejects(createDrilldownTab(me, key, { text: d.text }, w.src), /already has/);
+    // the interview already has a drill-down link: adding another call does not refuse — it adds a second tab
+    // and points the Drilldown link cell at the newest one, leaving the first tab untouched
+    const again = await createDrilldownTab(me, key, { text: d.text }, w.src);
+    assert.equal(added.length, 2, 'adds a second tab instead of refusing');
+    assert.equal(again.sheet.status, 'WRITTEN');
   } finally {
     setTabWriter(null); setDocReader(null); delete process.env.MISTRAL_API_KEY;
   }

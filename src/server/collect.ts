@@ -170,7 +170,6 @@ export function setTabWriter(w: TabWriter | null) { writer = w ?? defaultWriter;
 
 export async function createDrilldownTab(caller: Caller, key: string, body: any, src: SheetSource = sheetSource()) {
   const { row, f } = await loadFor(caller, key);
-  if (cellText(f.ddLink)) throw badRequest('This interview already has a drill-down link. Open it instead.');
   const text = String(body?.text ?? '').replace(/\r/g, '').trim();
   if (text.length < 20) throw badRequest('The drill-down is empty.');
   if (text.length > 30_000) throw badRequest('The drill-down is too long.');

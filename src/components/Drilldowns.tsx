@@ -235,8 +235,10 @@ function Collect({ stamp }: { stamp: string }) {
                     <td>{r.company}</td><td>{r.round || '—'}</td><td className="small">{r.interviewDate || '—'}</td>
                     <td className="small">{r.status || <span className="muted">—</span>}</td>
                     <td style={{ textAlign: 'right' }}>
-                      {r.ddLink ? <a className="btn sm" href={r.ddLink} target="_blank" rel="noreferrer"><Icon name="book" size={14} /> Open</a>
-                        : <button className="btn sm" onClick={() => setOpen(r)}><Icon name="plus" size={14} /> Add from call</button>}
+                      <span style={{ display: 'inline-flex', gap: 6 }}>
+                        {r.ddLink && <a className="btn ghost sm" href={r.ddLink} target="_blank" rel="noreferrer"><Icon name="book" size={14} /> Open</a>}
+                        <button className="btn sm" onClick={() => setOpen(r)}><Icon name="plus" size={14} /> {r.ddLink ? 'Add another' : 'Add from call'}</button>
+                      </span>
                     </td>
                   </tr>
                 ))}
@@ -299,7 +301,10 @@ export function TranscriptModal({ row, onClose, onDone }: { row: CRow; onClose: 
             {noEdit && <button className="btn" disabled={busy === 'create'} onClick={() => create(true)}>Create a new document instead</button>}
             <button className="btn ghost" onClick={() => setDraft(null)}>Back</button>
           </div>
-          <div className="small muted">Only a new tab is added; existing tabs are never changed. The Drilldown link cell of this interview is the only cell written.</div>
+          <div className="small muted">
+            {row.ddLink ? 'This interview already has a drill-down link. This adds another tab alongside it (the old tab is kept, untouched) and points the Drilldown link cell to this new one.'
+              : 'Only a new tab is added; existing tabs are never changed. The Drilldown link cell of this interview is the only cell written.'}
+          </div>
         </>)}
       </div>
     </Modal>

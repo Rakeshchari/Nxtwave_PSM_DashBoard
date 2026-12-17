@@ -279,7 +279,7 @@ function clean(input: any) {
   if (start !== null && end !== null && end <= start) throw badRequest('The end time must be after the start time.');
   const count = input?.count === '' || input?.count == null ? null : Math.floor(Number(input.count));
   if (count !== null && !(count >= 0 && count <= 999)) throw badRequest('The number must be between 0 and 999.');
-  return { kind, company: cellText(input?.company).slice(0, 80), count: count || null, note: cellText(input?.note).slice(0, 300), start, end };
+  return { kind, company: cellText(input?.company).slice(0, 80), count: count || null, note: cellText(input?.note).slice(0, 1000), start, end };
 }
 
 const canEditDay = (caller: Caller, day: string) => caller.role === 'ADMIN' || day === today();

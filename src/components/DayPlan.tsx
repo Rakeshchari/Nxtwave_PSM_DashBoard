@@ -167,7 +167,7 @@ export function DayPlanPage({ scopeAs, adminView, myEmail, stamp }: { scopeAs: s
               <b className={'tnum' + (minutes !== null && minutes <= 0 ? ' bad' : '')}>{minutes === null ? '—' : minutes > 0 ? dur(minutes) : 'check the times'}</b>
               <span className="small muted">{minutes === null ? 'no time — only the task is written' : 'goes into the sheet'}</span></div>
             <label className="field note">Note (optional)
-              <input type="text" maxLength={300} value={form.note} onChange={set('note')} placeholder="e.g. DevOps TR1, github + deploy links" /></label>
+              <textarea rows={3} maxLength={1000} value={form.note} onChange={set('note')} placeholder="e.g. DevOps TR1, github + deploy links&#10;One line per task if you did more than one this hour" /></label>
           </div>
           <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
             <button className="btn" disabled={busy}>{busy ? 'Saving…' : editId ? 'Save changes' : 'Add to my day'}</button>
