@@ -28,7 +28,7 @@ export function DrilldownsPage({ stamp }: { stamp: string }) {
     <div>
       <div className="toolbar" style={{ marginBottom: 6 }}>
         <button className={'chip' + (mode === 'companies' ? ' on' : '')} onClick={() => setMode('companies')}>Company drill-downs</button>
-        <button className={'chip' + (mode === 'collect' ? ' on' : '')} onClick={() => setMode('collect')}>Add from a call</button>
+        <button className={'chip' + (mode === 'collect' ? ' on' : '')} onClick={() => setMode('collect')}>Drilldown</button>
         <button className={'chip' + (mode === 'rsa' ? ' on' : '')} onClick={() => setMode('rsa')}>RSA</button>
       </div>
       {mode === 'companies' ? <Companies stamp={stamp} /> : mode === 'collect' ? <Collect stamp={stamp} /> : <RsaCalls stamp={stamp} />}
