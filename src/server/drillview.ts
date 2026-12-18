@@ -39,10 +39,31 @@ export function isExcerpt(source: string, excerpt: string): boolean {
 }
 
 // ------------------------------------------------------------------ lists
+/** One card per company (never per JD): companies with more than one JD are opened through drillCompanyJds first. */
 export async function drillCompanies() {
   const all = await allCompanyDocs();
-  const companies = [...all].map(([key, v]) => ({ key, name: v.name, docs: v.ids.length, interviews: v.interviews })).sort((a, b) => a.name.localeCompare(b.name));
+  const byCompany = new Map<string, { key: string; name: string; docIds: Set<string>; interviews: number; jds: Set<string> }>();
+  for (const [k, v] of all) {
+    const e = byCompany.get(v.companyKey) ?? { key: v.companyKey, name: v.companyName, docIds: new Set<string>(), interviews: 0, jds: new Set<string>() };
+    v.ids.forEach((id) => e.docIds.add(id));
+    e.interviews += v.interviews;
+    e.jds.add(k);
+    byCompany.set(v.companyKey, e);
+  }
+  const companies = [...byCompany.values()]
+    .map((e) => ({ key: e.key, name: e.name, docs: e.docIds.size, interviews: e.interviews, jds: e.jds.size }))
+    .sort((a, b) => a.name.localeCompare(b.name));
   return { companies };
+}
+
+/** The JDs of one company (its drill-down documents are never merged across them). */
+export async function drillCompanyJds(companyKey: string) {
+  const all = await allCompanyDocs();
+  const matches = [...all].filter(([, v]) => v.companyKey === companyKey);
+  if (!matches.length) throw notFound('This company has no drill-down document yet.');
+  const jds = matches.map(([k, v]) => ({ key: k, label: v.name, interviews: v.interviews, docs: v.ids.length }))
+    .sort((a, b) => b.interviews - a.interviews || a.label.localeCompare(b.label));
+  return { key: companyKey, name: matches[0][1].companyName, jds };
 }
 
 const MAX_SHOWN = 30_000;

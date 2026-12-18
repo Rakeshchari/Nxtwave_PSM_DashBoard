@@ -87,10 +87,12 @@ test('only the company PSM; invented items are dropped; one new tab; only the li
 test('two JDs at the same company: a new drill-down call goes into THAT JD\'s own document, never the other JD\'s', async () => {
   const w = await world();
   const DOC2 = 'doc_apmoller_jd2_0000000000000000000000000';
+  await w.sql(`insert into psm_tracker.crp_companies (key, row_no, company, role, job_id) values
+    ('job-jd1', 1, 'AP Moller', 'Fullstack Developer', 'JD1'), ('job-jd2', 2, 'AP Moller', 'Data Analyst', 'JD2')`);
   await w.sql(`insert into psm_tracker.prep_rows (row_key, sheet_row, present, company_name, candidate_name, assigned_emails, fields_json) values
     ('P:20', 20, true, 'AP Moller', 'Seen1', ',', $1),
-    ('P:21', 21, true, 'AP Moller (JD2)', 'Seen2', ',', $2),
-    ('P:22', 22, true, 'AP Moller (JD2)', 'NewCand', ',', $3)`,
+    ('P:21', 21, true, 'AP Moller', 'Seen2', ',', $2),
+    ('P:22', 22, true, 'AP Moller', 'NewCand', ',', $3)`,
     [JSON.stringify({ jobId: 'JD1', round: 'TR1', ddLink: `https://docs.google.com/document/d/${DOC}/edit?tab=t.0` }),
       JSON.stringify({ jobId: 'JD2', round: 'TR1', ddLink: `https://docs.google.com/document/d/${DOC2}/edit?tab=t.0` }),
       JSON.stringify({ jobId: 'JD2', round: 'TR1' })]);

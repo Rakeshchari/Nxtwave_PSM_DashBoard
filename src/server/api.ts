@@ -146,6 +146,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
       throw notFound();
     }
     const key = decodeURIComponent(b ?? '');
+    if (key && c === 'jds' && m === 'GET') return ok(await drillview.drillCompanyJds(key));
     if (key && !c && m === 'GET') return ok(await drillview.drillCompany(key));
     if (key && c === 'analyse' && m === 'POST') return ok(await drillview.analyseDrilldowns(key, body));
     throw notFound();

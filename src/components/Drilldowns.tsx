@@ -10,7 +10,8 @@ const DRILL_BY = ['Parinitha', 'Tirupathi', 'Sujatha', 'chandana', 'Pramod', 'Ar
 const RSA_BY = ['Ahmed', 'Rakesh', 'Hemanth'];
 const CALL_REMARKS = ['Call Done', "Didn't respond", 'Her voice is not audible', 'Need to call back at 1 PM', 'Not Answering', 'Not reachable', "User didn't remember the interview process", 'Call back', 'Busy', 'Switched off'];
 
-interface Co { key: string; name: string; docs: number; interviews: number }
+interface Co { key: string; name: string; docs: number; interviews: number; jds: number }
+interface Jd { key: string; label: string; interviews: number; docs: number }
 interface Tab { key: string; title: string; candidate: string; round: string; link: string; empty: boolean; text: string; remarks: string; docTitle: string }
 interface View { key: string; name: string; linked: number; problems: string[]; docs: { docId: string; title: string; link: string }[]; rounds: string[]; tabs: Tab[] }
 interface Analysis {
@@ -44,7 +45,7 @@ function Companies({ stamp }: { stamp: string }) {
   useEffect(() => { api('GET', 'drilldowns').then((d) => setList(d.companies)).catch((e) => toast(e.message, true)); }, [stamp, toast]);
   const shown = useMemo(() => (list ?? []).filter((c) => !q.trim() || c.name.toLowerCase().includes(q.trim().toLowerCase())), [list, q]);
   if (!list) return <Empty>Loading…</Empty>;
-  if (key) return <CompanyDrills k={key} onBack={() => setKey('')} />;
+  if (key) return <CompanyJds companyKey={key} onBack={() => setKey('')} />;
   return (
     <div>
       <div className="toolbar">
@@ -56,7 +57,7 @@ function Companies({ stamp }: { stamp: string }) {
           {shown.map((c) => (
             <button key={c.key} className="dd-co" onClick={() => setKey(c.key)}>
               <span className="co-logo" style={{ background: colorFor(c.name), width: 38, height: 38, fontSize: 13 }}>{initials(c.name)}</span>
-              <span style={{ minWidth: 0, textAlign: 'left' }}><b>{c.name}</b><small>{c.interviews} interview{c.interviews === 1 ? '' : 's'} · {c.docs} document{c.docs === 1 ? '' : 's'}</small></span>
+              <span style={{ minWidth: 0, textAlign: 'left' }}><b>{c.name}</b><small>{c.interviews} interview{c.interviews === 1 ? '' : 's'} · {c.docs} document{c.docs === 1 ? '' : 's'}{c.jds > 1 ? ` · ${c.jds} JDs` : ''}</small></span>
             </button>
           ))}
         </div>
@@ -65,7 +66,39 @@ function Companies({ stamp }: { stamp: string }) {
   );
 }
 
-function CompanyDrills({ k, onBack }: { k: string; onBack: () => void }) {
+/** A company with one JD goes straight to its drill-downs. One with several shows a JD picker first — each JD keeps its own documents. */
+function CompanyJds({ companyKey, onBack }: { companyKey: string; onBack: () => void }) {
+  const toast = useToast();
+  const [data, setData] = useState<{ key: string; name: string; jds: Jd[] } | null>(null);
+  const [jdKey, setJdKey] = useState('');
+
+  useEffect(() => {
+    api('GET', `drilldowns/${encodeURIComponent(companyKey)}/jds`).then((d) => { setData(d); if (d.jds.length === 1) setJdKey(d.jds[0].key); }).catch((e) => { toast(e.message, true); onBack(); });
+  }, [companyKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (jdKey && data) return <CompanyDrills k={jdKey} company={data.name} backLabel={data.jds.length > 1 ? data.name : 'All companies'} onBack={() => (data.jds.length > 1 ? setJdKey('') : onBack())} />;
+  if (!data) return <Empty>Loading…</Empty>;
+  return (
+    <div>
+      <div className="toolbar">
+        <button className="btn ghost" onClick={onBack}>← All companies</button>
+        <span className="co-logo" style={{ background: colorFor(data.name), width: 32, height: 32, fontSize: 12 }}>{initials(data.name)}</span>
+        <b style={{ fontSize: 17 }}>{data.name}</b>
+      </div>
+      <div className="small muted" style={{ margin: '4px 0 10px' }}>{data.name} has {data.jds.length} different JDs here. Pick one to see its drill-downs.</div>
+      <div className="dd-companies">
+        {data.jds.map((j) => (
+          <button key={j.key} className="dd-co" onClick={() => setJdKey(j.key)}>
+            <span className="co-logo" style={{ background: colorFor(j.label), width: 38, height: 38, fontSize: 13 }}>{initials(j.label)}</span>
+            <span style={{ minWidth: 0, textAlign: 'left' }}><b>{j.label}</b><small>{j.interviews} interview{j.interviews === 1 ? '' : 's'} · {j.docs} document{j.docs === 1 ? '' : 's'}</small></span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CompanyDrills({ k, company, backLabel, onBack }: { k: string; company: string; backLabel: string; onBack: () => void }) {
   const toast = useToast();
   const [v, setV] = useState<View | null>(null);
   const [round, setRound] = useState('');
@@ -88,9 +121,9 @@ function CompanyDrills({ k, onBack }: { k: string; onBack: () => void }) {
   return (
     <div>
       <div className="toolbar">
-        <button className="btn ghost" onClick={onBack}>← All companies</button>
-        <span className="co-logo" style={{ background: colorFor(v.name), width: 32, height: 32, fontSize: 12 }}>{initials(v.name)}</span>
-        <b style={{ fontSize: 17 }}>{v.name}</b>
+        <button className="btn ghost" onClick={onBack}>← {backLabel}</button>
+        <span className="co-logo" style={{ background: colorFor(company), width: 32, height: 32, fontSize: 12 }}>{initials(company)}</span>
+        <b style={{ fontSize: 17 }}>{company}{v.name && v.name !== company ? ` · ${v.name}` : ''}</b>
         <span className="spacer" />
         {v.docs.map((d, i) => <a key={d.docId} className="btn" href={d.link} target="_blank" rel="noreferrer"><Icon name="book" size={15} /> {v.docs.length > 1 ? `Document ${i + 1}` : 'Open document'}</a>)}
       </div>

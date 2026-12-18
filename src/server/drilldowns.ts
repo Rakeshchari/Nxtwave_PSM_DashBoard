@@ -83,47 +83,86 @@ export async function savePrompt(caller: Caller, prompt: unknown) {
   return getPrompt();
 }
 
-/** "PharmEasy - Backend role", "Stan- frontend batch-2", "Neurealm(New JD)" → "pharmeasy", "stan", "neurealm". */
-export const companyKey = (name: unknown) => cellText(name).toLowerCase().split(/\||\(|\s[-–]|[-–]\s/)[0].replace(/[^a-z0-9]/g, '');
+/** "PharmEasy - Backend role", "Stan- frontend batch-2", "Neurealm(New JD)" → "PharmEasy", "Stan", "Neurealm" (case kept, for display). */
+export const baseName = (name: unknown) => cellText(name).split(/\||\(|\s[-–]|[-–]\s/)[0].trim();
+/** → "pharmeasy", "stan", "neurealm" (for matching). */
+export const companyKey = (name: unknown) => baseName(name).toLowerCase().replace(/[^a-z0-9]/g, '');
+const roleKeyOf = (role: string) => role.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/** Same company, different JD (different Job ID) → kept apart, never merged into one drill-down bucket. Only when
- * there is no Job ID at all do differently-typed names of what is really the same JD still fall back to one bucket. */
-export const docGroupKey = (name: unknown, jobId: unknown) => {
-  const base = companyKey(name), jid = cellText(jobId).trim().toLowerCase();
-  return jid ? `${base}|${jid}` : base;
-};
-/** The label shown for a group: the Job ID is what tells two JDs of the same company apart, so once there is one,
- * trust the name exactly as typed for it (it usually carries the ISE's own "(Backend)"/"- JD2") instead of stripping it. */
-const shownName = (name: unknown, jobId: unknown) => (cellText(jobId).trim() ? cellText(name).trim() : cellText(name).split(/\||\(|\s[-–]|[-–]\s/)[0].trim());
+/** The role the CRP sheet has against a Job ID. This, not the Job ID itself, is what really tells two JDs of the
+ * same company apart: a role that gets reposted later under a brand new Job ID is still the same JD, so grouping
+ * by the raw Job ID (a per-posting id) was splitting one JD into several. A Job ID with no role on record yet
+ * (or none at all) falls back to the company's one bucket, same as when there is no Job ID at all. */
+const roleCache = new Map<string, { at: number; role: Promise<string> }>();
+function roleOfJobId(jobId: unknown): Promise<string> {
+  const jid = cellText(jobId).trim().toLowerCase();
+  if (!jid) return Promise.resolve('');
+  const hit = roleCache.get(jid);
+  if (hit && Date.now() - hit.at < 120_000) return hit.role;
+  const p = q(`select role from psm_tracker.crp_companies where lower(job_id) = $1 and role <> '' limit 1`, [jid]).then((r) => cellText(r.rows[0]?.role));
+  roleCache.set(jid, { at: Date.now(), role: p });
+  p.catch(() => roleCache.delete(jid));
+  return p;
+}
+/** Tests only. */
+export function forgetRoles() { roleCache.clear(); }
+
+/** Same company, different JD (a different role) → kept apart, never merged into one drill-down bucket. */
+export async function docGroupKey(name: unknown, jobId: unknown): Promise<string> {
+  const base = companyKey(name);
+  const role = roleKeyOf(await roleOfJobId(jobId));
+  return role ? `${base}|${role}` : base;
+}
 
 const docIdOf = (link: unknown) => String(link ?? '').match(/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([\w-]{20,})/)?.[1] ?? '';
 
-/** Every company+JD that has drill-down Docs: the Docs its interview rows link. A Doc that another company's rows link more often is a pasting mistake and is left out. */
-export async function allCompanyDocs(): Promise<Map<string, { name: string; ids: string[]; interviews: number }>> {
+export interface DocGroup { name: string; companyKey: string; companyName: string; ids: string[]; interviews: number }
+
+/** Every company+JD that has drill-down Docs: the Docs its interview rows link. A Doc that another JD's rows link
+ * more often is a pasting mistake and is left out. */
+export async function allCompanyDocs(): Promise<Map<string, DocGroup>> {
   const rows = (await q(`select company_name, fields_json from psm_tracker.prep_rows where present = true order by sheet_row desc`)).rows;
+  const parsed = rows.map((r) => {
+    let fields: Record<string, string> = {}; try { fields = JSON.parse(r.fields_json || '{}'); } catch { /* ignore */ }
+    return { company: r.company_name as string, fields };
+  });
+  const jobIds = [...new Set(parsed.map((p) => cellText(p.fields.jobId).trim().toLowerCase()).filter(Boolean))];
+  const roleRows = jobIds.length ? (await q(`select lower(job_id) as job_id, role from psm_tracker.crp_companies where lower(job_id) = any($1) and role <> ''`, [jobIds])).rows : [];
+  const roleByJobId = new Map<string, string>(roleRows.map((r: any) => [String(r.job_id), String(r.role)]));
+
   const uses = new Map<string, Map<string, number>>();
   const names = new Map<string, Map<string, number>>();
+  const companyNames = new Map<string, Map<string, number>>();
   const interviews = new Map<string, number>();
-  for (const r of rows) {
-    let fields: Record<string, string> = {}; try { fields = JSON.parse(r.fields_json || '{}'); } catch { /* ignore */ }
-    const k = docGroupKey(r.company_name, fields.jobId);
-    if (k) interviews.set(k, (interviews.get(k) ?? 0) + 1);
+  const companyOf = new Map<string, string>();
+  for (const { company, fields } of parsed) {
+    const base = companyKey(company);
+    if (!base) continue;
+    const roleRaw = roleByJobId.get(cellText(fields.jobId).trim().toLowerCase()) ?? '';
+    const role = roleKeyOf(roleRaw);
+    const k = role ? `${base}|${role}` : base;
+    companyOf.set(k, base);
+    interviews.set(k, (interviews.get(k) ?? 0) + 1);
+    const bn = baseName(company);
+    const cn = companyNames.get(base) ?? new Map<string, number>(); cn.set(bn, (cn.get(bn) ?? 0) + 1); companyNames.set(base, cn);
     const id = docIdOf(fields.ddLink);
-    if (!id || !k) continue;
+    if (!id) continue;
     const by = uses.get(id) ?? new Map<string, number>();
     by.set(k, (by.get(k) ?? 0) + 1);
     uses.set(id, by);
     const nm = names.get(k) ?? new Map<string, number>();
-    const shown = shownName(r.company_name, fields.jobId);
+    const shown = role ? roleRaw : bn;
     nm.set(shown, (nm.get(shown) ?? 0) + 1);
     names.set(k, nm);
   }
-  const out = new Map<string, { name: string; ids: string[]; interviews: number }>();
+  const topOf = (m: Map<string, number> | undefined, fallback: string) => (m && m.size ? [...m].sort((a, b) => b[1] - a[1])[0][0] : fallback);
+  const out = new Map<string, DocGroup>();
   for (const [id, by] of uses) {
     const top = Math.max(...by.values());
     for (const [k, n] of by) {
       if (n < top) continue;
-      const e = out.get(k) ?? { name: [...(names.get(k) ?? [[k, 1]])].sort((a, b) => b[1] - a[1])[0][0], ids: [], interviews: interviews.get(k) ?? 0 };
+      const base = companyOf.get(k) ?? k;
+      const e = out.get(k) ?? { name: topOf(names.get(k), k), companyKey: base, companyName: topOf(companyNames.get(base), base), ids: [], interviews: interviews.get(k) ?? 0 };
       if (e.ids.length < 6) e.ids.push(id);
       out.set(k, e);
     }
@@ -132,7 +171,7 @@ export async function allCompanyDocs(): Promise<Map<string, { name: string; ids:
 }
 
 async function companyDocIds(company: string, jobId?: unknown): Promise<string[]> {
-  const key = docGroupKey(company, jobId);
+  const key = await docGroupKey(company, jobId);
   return key ? (await allCompanyDocs()).get(key)?.ids ?? [] : [];
 }
 
@@ -159,7 +198,7 @@ export async function drillOptions(caller: Caller, rowKey: string) {
   const row = await loadRow(caller, rowKey);
   let fields: Record<string, string> = {}; try { fields = JSON.parse(row.fields_json || '{}'); } catch { /* ignore */ }
   const { docs, problems, linked } = await readCompanyDocs(row.company_name, undefined, fields.jobId);
-  const saved = await q(`select * from psm_tracker.prep_docs where company_key = $1 order by created_at desc limit 20`, [docGroupKey(row.company_name, fields.jobId)]);
+  const saved = await q(`select * from psm_tracker.prep_docs where company_key = $1 order by created_at desc limit 20`, [await docGroupKey(row.company_name, fields.jobId)]);
   return {
     company: cellText(row.company_name), linked, problems, aiReady: aiReady(),
     docs: docs.map((d) => ({
@@ -206,7 +245,7 @@ export async function generatePrepDoc(caller: Caller, rowKey: string, body: any,
   await q(
     `insert into psm_tracker.prep_docs (id, row_key, company_key, company_name, candidate_name, round, sources, content, model, created_by, created_at)
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [id, rowKey, docGroupKey(row.company_name, fields.jobId), cellText(row.company_name), cellText(row.candidate_name), cellText(fields.round),
+    [id, rowKey, await docGroupKey(row.company_name, fields.jobId), cellText(row.company_name), cellText(row.candidate_name), cellText(fields.round),
       JSON.stringify(picked.map((t) => t.title)), out.text, out.model, caller.email, formatTimestamp()]);
   // the document is already saved: if Google refuses, it can be created later from the same screen
   try { return await publishPrepDoc(caller, id); } catch (e: any) { return { ...(await getPrepDoc(id)), docError: String(e?.message ?? e) }; }

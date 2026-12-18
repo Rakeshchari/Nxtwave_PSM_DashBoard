@@ -18,24 +18,56 @@ test('titles, remarks and excerpt checks', () => {
   assert.equal(isExcerpt('- Design a URL shortener', 'Design a rate limiter'), false);
 });
 
-test('two JDs at the same company get two separate drill-down buckets, never merged', async () => {
+test('two JDs at the same company: one company card, but each JD (by role) keeps its own document; a role reposted under a new Job ID still joins its own JD, not a new one', async () => {
   const w = await world();
   const DOC2 = 'doc_apmoller_jd2_0000000000000000000000000';
+  const DOC3 = 'doc_apmoller_jd1_reposted_0000000000000000';
+  // JD1 and JD3 are two different Job IDs that both post the same role (a reposting) — they must stay one JD.
+  // JD2 is a genuinely different role — it must stay apart.
+  await w.sql(`insert into psm_tracker.crp_companies (key, row_no, company, role, job_id) values
+    ('job-jd1', 1, 'AP Moller', 'Fullstack Developer', 'JD1'),
+    ('job-jd2', 2, 'AP Moller', 'Data Analyst', 'JD2'),
+    ('job-jd3', 3, 'AP Moller', 'Fullstack Developer', 'JD3')`);
   await w.sql(`insert into psm_tracker.prep_rows (row_key, sheet_row, present, company_name, candidate_name, assigned_emails, fields_json) values
-    ('P:10', 10, true, 'AP Moller', 'A', ',', $1), ('P:11', 11, true, 'AP Moller (JD2)', 'B', ',', $2)`,
+    ('P:10', 10, true, 'AP Moller', 'A', ',', $1), ('P:11', 11, true, 'AP Moller', 'B', ',', $2), ('P:12', 12, true, 'AP Moller', 'C', ',', $3)`,
     [JSON.stringify({ jobId: 'JD1', ddLink: `https://docs.google.com/document/d/${DOC}/edit?tab=t.0` }),
-      JSON.stringify({ jobId: 'JD2', ddLink: `https://docs.google.com/document/d/${DOC2}/edit?tab=t.0` })]);
-  setDocReader(async (id) => ({ title: id === DOC ? 'AP Moller - Drilldowns' : 'AP Moller (JD2) - Drilldowns', tabs: [{ id: 't.0', title: 'X - TR1', text: 'note ' + id }] }));
+      JSON.stringify({ jobId: 'JD2', ddLink: `https://docs.google.com/document/d/${DOC2}/edit?tab=t.0` }),
+      JSON.stringify({ jobId: 'JD3', ddLink: `https://docs.google.com/document/d/${DOC3}/edit?tab=t.0` })]);
+  setDocReader(async (id) => ({ title: `${id} - Drilldowns`, tabs: [{ id: 't.0', title: 'X - TR1', text: 'note ' + id }] }));
   try {
     const list = await expectOk(w.api('psm1@example.com', 'GET', 'drilldowns'));
     const apMoller = list.companies.filter((c: any) => /ap moller/i.test(c.name));
-    assert.equal(apMoller.length, 2, 'the two JDs are not combined into one entry');
-    assert.deepEqual(apMoller.map((c: any) => c.docs).sort(), [1, 1], 'each JD keeps only its own document');
-    assert.deepEqual(apMoller.map((c: any) => c.name).sort(), ['AP Moller', 'AP Moller (JD2)']);
-    const v1 = await expectOk(w.api('psm1@example.com', 'GET', `drilldowns/${apMoller.find((c: any) => c.name === 'AP Moller').key}`));
-    assert.equal(v1.docs.length, 1); assert.equal(v1.docs[0].docId, DOC);
-    const v2 = await expectOk(w.api('psm1@example.com', 'GET', `drilldowns/${apMoller.find((c: any) => c.name === 'AP Moller (JD2)').key}`));
+    assert.equal(apMoller.length, 1, 'one company card, not one per JD');
+    assert.equal(apMoller[0].jds, 2, 'two real JDs: Fullstack Developer (JD1+JD3) and Data Analyst (JD2)');
+    assert.equal(apMoller[0].docs, 3);
+    assert.equal(apMoller[0].interviews, 3);
+
+    const jds = await expectOk(w.api('psm1@example.com', 'GET', `drilldowns/${apMoller[0].key}/jds`));
+    assert.equal(jds.jds.length, 2);
+    assert.deepEqual(jds.jds.map((j: any) => j.label).sort(), ['Data Analyst', 'Fullstack Developer']);
+
+    const full = jds.jds.find((j: any) => j.label === 'Fullstack Developer');
+    assert.equal(full.docs, 2, 'JD1 and the reposted JD3 share one JD, both its documents listed');
+    const v1 = await expectOk(w.api('psm1@example.com', 'GET', `drilldowns/${full.key}`));
+    assert.deepEqual(v1.docs.map((d: any) => d.docId).sort(), [DOC, DOC3].sort());
+
+    const data = jds.jds.find((j: any) => j.label === 'Data Analyst');
+    assert.equal(data.docs, 1);
+    const v2 = await expectOk(w.api('psm1@example.com', 'GET', `drilldowns/${data.key}`));
     assert.equal(v2.docs.length, 1); assert.equal(v2.docs[0].docId, DOC2);
+  } finally { setDocReader(null); }
+});
+
+test('a Job ID with no recorded role yet falls back to the company\'s one bucket, same as before a role is known', async () => {
+  const w = await world();
+  await w.sql(`insert into psm_tracker.prep_rows (row_key, sheet_row, present, company_name, candidate_name, assigned_emails, fields_json) values
+    ('P:15', 15, true, 'Zeta Corp', 'A', ',', $1)`,
+    [JSON.stringify({ jobId: 'UNSEEN-JOB-ID', ddLink: `https://docs.google.com/document/d/${DOC}/edit?tab=t.0` })]);
+  setDocReader(async (id) => ({ title: `${id} - Drilldowns`, tabs: [{ id: 't.0', title: 'X - TR1', text: 'note' }] }));
+  try {
+    const jds = await expectOk(w.api('psm1@example.com', 'GET', `drilldowns/zetacorp/jds`));
+    assert.equal(jds.jds.length, 1);
+    assert.equal(jds.jds[0].key, 'zetacorp');
   } finally { setDocReader(null); }
 });
 
