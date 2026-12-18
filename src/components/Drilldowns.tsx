@@ -303,7 +303,7 @@ export function TranscriptModal({ row, onClose, onDone }: { row: CRow; onClose: 
           </div>
           <div className="small muted">
             {row.ddLink ? 'This interview already has a drill-down link. This adds another tab alongside it (the old tab is kept, untouched) and points the Drilldown link cell to this new one.'
-              : 'Only a new tab is added; existing tabs are never changed. The Drilldown link cell of this interview is the only cell written.'}
+              : 'Only a new tab is added; existing tabs are never changed. The Drilldown link cell of this interview is the only cell written (plus Completion Date & Time, if it isn’t set yet).'}
           </div>
         </>)}
       </div>

@@ -135,6 +135,12 @@ export const showTime = (t: string) => {
 /** Sheet text → the value of an <input type=date> / <input type=time>. */
 export const toDateInput = (t: string) => { const s = dateSerial(t); return s === null ? '' : new Date(SHEET_EPOCH + s * 86_400_000).toISOString().slice(0, 10); };
 export const toTimeInput = (t: string) => { const f = timeFraction(t); if (f === null) return ''; const m = Math.round(f * 1440); return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+/** Now, IST wall clock, in the same style the "Completion Date & Time" picker writes ("8-12-2026 2:05PM"). */
+export function nowDoneAt(): string {
+  const d = new Date(Date.now() + 330 * 60_000);
+  const h = d.getUTCHours();
+  return `${d.getUTCDate()}-${d.getUTCMonth() + 1}-${d.getUTCFullYear()} ${((h + 11) % 12) + 1}:${String(d.getUTCMinutes()).padStart(2, '0')}${h >= 12 ? 'PM' : 'AM'}`;
+}
 
 /** Matches the names in a "Prep given by" cell ("RAKESH", "RAKESH, GAURAV", "Faraaz & Kasif") to portal users. */
 export async function userMatcher() {
@@ -463,6 +469,8 @@ export async function submitPrep(caller: Caller, key: string, body: Record<strin
   const sub = await cleanSubmission(body);
   let f: Record<string, string> = {};
   try { f = JSON.parse(t.fields_json || '{}'); } catch { /* ignore */ }
+  // a drill-down detail was given but no completion time yet: stamp it now instead of leaving the column blank
+  if (!('ddDoneAt' in sub) && !cellText(f.ddDoneAt) && PREP_GROUPS.drilldown.some((k) => k !== 'ddDoneAt' && sub[k])) sub.ddDoneAt = nowDoneAt();
   const changed = Object.fromEntries(Object.entries(sub).filter(([k, v]) => cellText(f[k]) !== v));
   const now = formatTimestamp();
   await q(`update psm_tracker.prep_rows set sub_json = $2, submitted_by = $3, submitted_at = $4, write_status = 'PENDING', write_error = '', write_attempts = 0 where row_key = $1`,

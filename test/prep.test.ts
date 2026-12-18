@@ -206,6 +206,20 @@ test('drilldown + RSA fields; a wrong dropdown value is refused; another PSM can
   assert.equal(admin.rows.length, 1);
 });
 
+test('Completion Date & Time is stamped automatically the first time a drill-down detail is saved, and never overwritten after', async () => {
+  const w = await setup([row('Cand', '9876500001', 'Acme', 'PSM 1'), row('Other', '9876500002', 'Acme', 'PSM 1')]);
+  await runSync({ mode: 'full' });
+  const a = await expectOk(w.api('psm1@example.com', 'POST', `prep/${K(2)}/submit`, { ddBy: 'Rakesh' }));
+  const stamped = a.row.values.ddDoneAt;
+  assert.ok(/^\d{1,2}-\d{1,2}-\d{4} \d{1,2}:\d{2}(AM|PM)$/.test(stamped), `expected a stamped date-time, got "${stamped}"`);
+  // editing another drilldown detail later does not move the stamp
+  const b = await expectOk(w.api('psm1@example.com', 'POST', `prep/${K(2)}/submit`, { ddRemarks: 'added more detail' }));
+  assert.equal(b.row.values.ddDoneAt, stamped);
+  // a value the PSM gave themselves is kept as-is, never replaced
+  const c = await expectOk(w.api('psm1@example.com', 'POST', `prep/${K(3)}/submit`, { ddBy: 'Rakesh', ddDoneAt: 'Dec 4 & 18.00' }));
+  assert.equal(c.row.values.ddDoneAt, 'Dec 4 & 18.00');
+});
+
 test('the standalone RSA tab: every row (not scoped to a PSM), latest interview first; any PSM may fill in the RSA fields', async () => {
   const w = await setup([
     row('Earlier', '9876500001', 'Acme', 'PSM 1', { 'Interview Date': 'Dec 1, 2099' }),

@@ -71,8 +71,9 @@ test('only the company PSM; invented items are dropped; one new tab; only the li
     assert.equal(done.url, `https://docs.google.com/document/d/${DOC}/edit?tab=t.new`);
     assert.equal(done.sheet.status, 'WRITTEN');
     const cells = w.src.writes.flatMap((x: any) => x.cells ?? [x]);
-    assert.equal(cells.length, 1, 'only the Drilldown link cell');
-    assert.equal(String(cells[0].value), done.url);
+    assert.equal(cells.length, 2, 'the Drilldown link cell, plus a first-time Completion Date & Time stamp');
+    assert.equal(String(cells.find((c: any) => c.col === at('Drilldown link') + 1)?.value), done.url);
+    assert.ok(cells.some((c: any) => c.col === at('Completion Date & Time') + 1), 'Completion Date & Time was stamped');
     // the interview already has a drill-down link: adding another call does not refuse — it adds a second tab
     // and points the Drilldown link cell at the newest one, leaving the first tab untouched
     const again = await createDrilldownTab(me, key, { text: d.text }, w.src);

@@ -2,7 +2,8 @@
  * Collecting a drill-down from a call. The company's PSM (the one who follows the ISE of that company) calls a candidate who was
  * rejected, asks what was asked, and pastes the call transcript here. The AI writes the note in the team's drill-down format,
  * the PSM checks and edits it, and the portal adds it as ONE NEW TAB ("Name - TR2") to the company's drill-down Google Doc and
- * puts that tab's link into the "Drilldown link" cell of the interview row. No existing tab and no other cell is touched.
+ * puts that tab's link into the "Drilldown link" cell of the interview row (and, the first time, stamps "Completion Date & Time"
+ * with now). No existing tab and no other cell is touched.
  *
  * The AI may only use what is in the transcript: every item it returns must carry a quote that really is in the transcript
  * (checked here); anything else is thrown away.
