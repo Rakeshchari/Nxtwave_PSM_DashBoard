@@ -12,7 +12,7 @@ import { cellText, formatTimestamp, type Caller } from '@/core';
 import { generateText } from './ai';
 import { q } from './db';
 import { badRequest, forbidden, notFound } from './errors';
-import { allCompanyDocs, companyKey, forgetDoc, readCompanyDocs, redact } from './drilldowns';
+import { allCompanyDocs, companyKey, docGroupKey, forgetDoc, readCompanyDocs, redact } from './drilldowns';
 import { isExcerpt } from './drillview';
 import { accountWriter } from './google-account';
 import { docx, paragraph } from './docx';
@@ -175,7 +175,7 @@ export async function createDrilldownTab(caller: Caller, key: string, body: any,
   if (text.length < 20) throw badRequest('The drill-down is empty.');
   if (text.length > 30_000) throw badRequest('The drill-down is too long.');
   const company = cellText(row.company_name);
-  const entry = (await allCompanyDocs()).get(companyKey(company));
+  const entry = (await allCompanyDocs()).get(docGroupKey(company, f.jobId));
   let docId = entry?.ids[0] ?? '';
   let title = [cellText(row.candidate_name), roundLabel(f.round ?? '')].filter(Boolean).join(' - ') || cellText(row.candidate_name);
   const lines = text.split('\n').map((l) => l.replace(/\s+$/, ''));

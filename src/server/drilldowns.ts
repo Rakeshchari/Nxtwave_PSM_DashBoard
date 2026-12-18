@@ -86,26 +86,35 @@ export async function savePrompt(caller: Caller, prompt: unknown) {
 /** "PharmEasy - Backend role", "Stan- frontend batch-2", "Neurealm(New JD)" → "pharmeasy", "stan", "neurealm". */
 export const companyKey = (name: unknown) => cellText(name).toLowerCase().split(/\||\(|\s[-–]|[-–]\s/)[0].replace(/[^a-z0-9]/g, '');
 
+/** Same company, different JD (different Job ID) → kept apart, never merged into one drill-down bucket. Only when
+ * there is no Job ID at all do differently-typed names of what is really the same JD still fall back to one bucket. */
+export const docGroupKey = (name: unknown, jobId: unknown) => {
+  const base = companyKey(name), jid = cellText(jobId).trim().toLowerCase();
+  return jid ? `${base}|${jid}` : base;
+};
+/** The label shown for a group: the Job ID is what tells two JDs of the same company apart, so once there is one,
+ * trust the name exactly as typed for it (it usually carries the ISE's own "(Backend)"/"- JD2") instead of stripping it. */
+const shownName = (name: unknown, jobId: unknown) => (cellText(jobId).trim() ? cellText(name).trim() : cellText(name).split(/\||\(|\s[-–]|[-–]\s/)[0].trim());
+
 const docIdOf = (link: unknown) => String(link ?? '').match(/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([\w-]{20,})/)?.[1] ?? '';
 
-/** Every company that has drill-down Docs: the Docs its interview rows link. A Doc that another company's rows link more often is a pasting mistake and is left out. */
+/** Every company+JD that has drill-down Docs: the Docs its interview rows link. A Doc that another company's rows link more often is a pasting mistake and is left out. */
 export async function allCompanyDocs(): Promise<Map<string, { name: string; ids: string[]; interviews: number }>> {
   const rows = (await q(`select company_name, fields_json from psm_tracker.prep_rows where present = true order by sheet_row desc`)).rows;
   const uses = new Map<string, Map<string, number>>();
   const names = new Map<string, Map<string, number>>();
   const interviews = new Map<string, number>();
   for (const r of rows) {
-    const k = companyKey(r.company_name);
+    let fields: Record<string, string> = {}; try { fields = JSON.parse(r.fields_json || '{}'); } catch { /* ignore */ }
+    const k = docGroupKey(r.company_name, fields.jobId);
     if (k) interviews.set(k, (interviews.get(k) ?? 0) + 1);
-    let link = '';
-    try { link = JSON.parse(r.fields_json || '{}').ddLink ?? ''; } catch { /* ignore */ }
-    const id = docIdOf(link);
+    const id = docIdOf(fields.ddLink);
     if (!id || !k) continue;
     const by = uses.get(id) ?? new Map<string, number>();
     by.set(k, (by.get(k) ?? 0) + 1);
     uses.set(id, by);
     const nm = names.get(k) ?? new Map<string, number>();
-    const shown = cellText(r.company_name).split(/\||\(|\s[-–]|[-–]\s/)[0].trim();
+    const shown = shownName(r.company_name, fields.jobId);
     nm.set(shown, (nm.get(shown) ?? 0) + 1);
     names.set(k, nm);
   }
@@ -122,13 +131,13 @@ export async function allCompanyDocs(): Promise<Map<string, { name: string; ids:
   return out;
 }
 
-async function companyDocIds(company: string): Promise<string[]> {
-  const key = companyKey(company);
+async function companyDocIds(company: string, jobId?: unknown): Promise<string[]> {
+  const key = docGroupKey(company, jobId);
   return key ? (await allCompanyDocs()).get(key)?.ids ?? [] : [];
 }
 
-export async function readCompanyDocs(company: string, idsGiven?: string[]) {
-  const ids = idsGiven ?? await companyDocIds(company);
+export async function readCompanyDocs(company: string, idsGiven?: string[], jobId?: unknown) {
+  const ids = idsGiven ?? await companyDocIds(company, jobId);
   const results = await Promise.allSettled(ids.map((id) => readDoc(id)));
   const docs: (DrillDoc & { docId: string })[] = [];
   const problems: string[] = [];
@@ -148,8 +157,9 @@ const summary = (d: any) => {
 /** What the PSM can pick from, plus the documents already generated for this company. */
 export async function drillOptions(caller: Caller, rowKey: string) {
   const row = await loadRow(caller, rowKey);
-  const { docs, problems, linked } = await readCompanyDocs(row.company_name);
-  const saved = await q(`select * from psm_tracker.prep_docs where company_key = $1 order by created_at desc limit 20`, [companyKey(row.company_name)]);
+  let fields: Record<string, string> = {}; try { fields = JSON.parse(row.fields_json || '{}'); } catch { /* ignore */ }
+  const { docs, problems, linked } = await readCompanyDocs(row.company_name, undefined, fields.jobId);
+  const saved = await q(`select * from psm_tracker.prep_docs where company_key = $1 order by created_at desc limit 20`, [docGroupKey(row.company_name, fields.jobId)]);
   return {
     company: cellText(row.company_name), linked, problems, aiReady: aiReady(),
     docs: docs.map((d) => ({
@@ -172,18 +182,17 @@ const MAX_CHARS = 900_000;
 
 export async function generatePrepDoc(caller: Caller, rowKey: string, body: any, f?: typeof fetch) {
   const row = await loadRow(caller, rowKey);
+  let fields: Record<string, string> = {}; try { fields = JSON.parse(row.fields_json || '{}'); } catch { /* ignore */ }
   const wanted: string[] = Array.isArray(body?.tabs) ? Array.from(new Set<string>(body.tabs.map(String))) : [];
   if (!wanted.length) throw badRequest('Tick at least one past drill-down.');
-  const { docs, problems } = await readCompanyDocs(row.company_name);
-  // only tabs of this company's own Docs can be picked
+  const { docs, problems } = await readCompanyDocs(row.company_name, undefined, fields.jobId);
+  // only tabs of this company's own Docs (this JD's own, when it has a Job ID) can be picked
   const all = new Map<string, DocTab>();
   docs.forEach((d) => d.tabs.forEach((t) => all.set(`${d.docId}/${t.id}`, t)));
   const picked = wanted.map((k) => all.get(k)).filter(Boolean) as DocTab[];
   if (picked.length !== wanted.length) throw badRequest(problems[0] ?? 'A selected drill-down is no longer there. Close and open the list again.');
   if (picked.every((t) => t.text.trim().length < 40)) throw badRequest('The selected drill-downs are empty.');
 
-  let fields: Record<string, string> = {};
-  try { fields = JSON.parse(row.fields_json || '{}'); } catch { /* ignore */ }
   const role = cellText(fields.jobId) ? (await q(`select role from psm_tracker.crp_companies where lower(job_id) = lower($1) and role <> '' limit 1`, [cellText(fields.jobId)])).rows[0]?.role : '';
   const facts = [
     ['Company', row.company_name], ['Role', role], ['Upcoming round', fields.round], ['Number of past drill-downs given', String(picked.length)], ['Round plan', fields.za],
@@ -197,7 +206,7 @@ export async function generatePrepDoc(caller: Caller, rowKey: string, body: any,
   await q(
     `insert into psm_tracker.prep_docs (id, row_key, company_key, company_name, candidate_name, round, sources, content, model, created_by, created_at)
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [id, rowKey, companyKey(row.company_name), cellText(row.company_name), cellText(row.candidate_name), cellText(fields.round),
+    [id, rowKey, docGroupKey(row.company_name, fields.jobId), cellText(row.company_name), cellText(row.candidate_name), cellText(fields.round),
       JSON.stringify(picked.map((t) => t.title)), out.text, out.model, caller.email, formatTimestamp()]);
   // the document is already saved: if Google refuses, it can be created later from the same screen
   try { return await publishPrepDoc(caller, id); } catch (e: any) { return { ...(await getPrepDoc(id)), docError: String(e?.message ?? e) }; }

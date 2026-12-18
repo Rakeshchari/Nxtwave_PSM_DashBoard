@@ -84,6 +84,31 @@ test('only the company PSM; invented items are dropped; one new tab; only the li
   }
 });
 
+test('two JDs at the same company: a new drill-down call goes into THAT JD\'s own document, never the other JD\'s', async () => {
+  const w = await world();
+  const DOC2 = 'doc_apmoller_jd2_0000000000000000000000000';
+  await w.sql(`insert into psm_tracker.prep_rows (row_key, sheet_row, present, company_name, candidate_name, assigned_emails, fields_json) values
+    ('P:20', 20, true, 'AP Moller', 'Seen1', ',', $1),
+    ('P:21', 21, true, 'AP Moller (JD2)', 'Seen2', ',', $2),
+    ('P:22', 22, true, 'AP Moller (JD2)', 'NewCand', ',', $3)`,
+    [JSON.stringify({ jobId: 'JD1', round: 'TR1', ddLink: `https://docs.google.com/document/d/${DOC}/edit?tab=t.0` }),
+      JSON.stringify({ jobId: 'JD2', round: 'TR1', ddLink: `https://docs.google.com/document/d/${DOC2}/edit?tab=t.0` }),
+      JSON.stringify({ jobId: 'JD2', round: 'TR1' })]);
+  setDocReader(async (id) => ({ title: id, tabs: [{ id: 't.0', title: 'X - TR1', text: 'note' }] }));
+  const added: any[] = [];
+  setTabWriter({
+    addTab: async (docId, title, lines) => { added.push({ docId, title, lines }); return { tabId: 't.new', url: `https://docs.google.com/document/d/${docId}/edit?tab=t.new` }; },
+    newDoc: async () => { throw new Error('should not create a new document: JD2 already has one'); },
+  });
+  const admin = { email: 'admin@example.com', name: 'Admin', role: 'ADMIN' } as any;
+  try {
+    const done = await createDrilldownTab(admin, 'P:22', { text: 'x'.repeat(25) });
+    assert.equal(added.length, 1);
+    assert.equal(added[0].docId, DOC2, "went into JD2's own document, not JD1's");
+    assert.equal(done.url, `https://docs.google.com/document/d/${DOC2}/edit?tab=t.new`);
+  } finally { setDocReader(null); setTabWriter(null); }
+});
+
 test('a row assigned to a PSM shows in their call list even when they do not follow that company\'s ISE', async () => {
   const w = await world();
   await w.sql(`insert into psm_tracker.settings (key, value) values ('task_sheet_id', $1)`, [SHEET]);

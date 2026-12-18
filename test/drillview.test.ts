@@ -18,6 +18,27 @@ test('titles, remarks and excerpt checks', () => {
   assert.equal(isExcerpt('- Design a URL shortener', 'Design a rate limiter'), false);
 });
 
+test('two JDs at the same company get two separate drill-down buckets, never merged', async () => {
+  const w = await world();
+  const DOC2 = 'doc_apmoller_jd2_0000000000000000000000000';
+  await w.sql(`insert into psm_tracker.prep_rows (row_key, sheet_row, present, company_name, candidate_name, assigned_emails, fields_json) values
+    ('P:10', 10, true, 'AP Moller', 'A', ',', $1), ('P:11', 11, true, 'AP Moller (JD2)', 'B', ',', $2)`,
+    [JSON.stringify({ jobId: 'JD1', ddLink: `https://docs.google.com/document/d/${DOC}/edit?tab=t.0` }),
+      JSON.stringify({ jobId: 'JD2', ddLink: `https://docs.google.com/document/d/${DOC2}/edit?tab=t.0` })]);
+  setDocReader(async (id) => ({ title: id === DOC ? 'AP Moller - Drilldowns' : 'AP Moller (JD2) - Drilldowns', tabs: [{ id: 't.0', title: 'X - TR1', text: 'note ' + id }] }));
+  try {
+    const list = await expectOk(w.api('psm1@example.com', 'GET', 'drilldowns'));
+    const apMoller = list.companies.filter((c: any) => /ap moller/i.test(c.name));
+    assert.equal(apMoller.length, 2, 'the two JDs are not combined into one entry');
+    assert.deepEqual(apMoller.map((c: any) => c.docs).sort(), [1, 1], 'each JD keeps only its own document');
+    assert.deepEqual(apMoller.map((c: any) => c.name).sort(), ['AP Moller', 'AP Moller (JD2)']);
+    const v1 = await expectOk(w.api('psm1@example.com', 'GET', `drilldowns/${apMoller.find((c: any) => c.name === 'AP Moller').key}`));
+    assert.equal(v1.docs.length, 1); assert.equal(v1.docs[0].docId, DOC);
+    const v2 = await expectOk(w.api('psm1@example.com', 'GET', `drilldowns/${apMoller.find((c: any) => c.name === 'AP Moller (JD2)').key}`));
+    assert.equal(v2.docs.length, 1); assert.equal(v2.docs[0].docId, DOC2);
+  } finally { setDocReader(null); }
+});
+
 test('analysis: invented questions are dropped, repeats are counted by the portal, sheets and docs are not written', async () => {
   const w = await world();
   await w.sql(`insert into psm_tracker.prep_rows (row_key, sheet_row, present, company_name, candidate_name, assigned_emails, fields_json) values ('P:5', 5, true, 'Simplismart', 'x', ',', $1)`,
