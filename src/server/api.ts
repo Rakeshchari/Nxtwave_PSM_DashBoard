@@ -154,7 +154,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
   if (a === 'prepdocs' && b && !c && m === 'DELETE') return ok(await drill.deletePrepDoc(me, decodeURIComponent(b)));
   if (a === 'prepdocs' && m === 'GET') return ok(b ? await drill.getPrepDoc(decodeURIComponent(b)) : await drill.listPrepDocs());
   if (a === 'prep') {
-    if (!b && m === 'GET') return ok(await prep.listPrep(me, { viewAs: req.query.get('viewAs') }));
+    if (!b && m === 'GET') return ok(await prep.listPrep(me, { viewAs: req.query.get('viewAs'), total: req.query.get('total') === '1' }));
     const key = decodeURIComponent(b ?? '');
     if (!key || key.length > 100) throw badRequest('Invalid row.');
     if (!c && m === 'GET') return ok(await prep.getPrep(me, key));

@@ -326,7 +326,6 @@ async function notifyReschedule(key: string, email: string, v: Record<PrepField,
 
 // ------------------------------------------------------------------ read
 
-const ACCESS = (caller: Caller) => (caller.role === 'ADMIN' ? null : caller.email);
 const DAY = 86_400_000;
 
 function shape(t: any, canWrite: boolean) {
@@ -356,8 +355,9 @@ export type PrepView = ReturnType<typeof shape>;
 export const isOpen = (p: { prepGiven: string; interviewMs: number | null; baseline?: boolean }, now = Date.now()) =>
   !cellText(p.prepGiven) && (p.interviewMs === null ? !p.baseline : p.interviewMs >= now - 2 * DAY); // an unreadable date on an old row is history
 
-export async function listPrep(caller: Caller, opts: { viewAs?: string | null; view?: string } = {}) {
-  const scope = caller.role === 'ADMIN' ? (opts.viewAs ? opts.viewAs.toLowerCase() : null) : caller.email;
+export async function listPrep(caller: Caller, opts: { viewAs?: string | null; total?: boolean } = {}) {
+  // "Total": every interview, not just the ones assigned to me — to browse and pick up someone else's candidate.
+  const scope = opts.total ? null : caller.role === 'ADMIN' ? (opts.viewAs ? opts.viewAs.toLowerCase() : null) : caller.email;
   const [r, w, { id, tab }, who, lastRead, lastError] = await Promise.all([
     q(`select * from psm_tracker.prep_rows where present = true ${scope === null ? `and assigned_emails <> ','` : `and assigned_emails like $1`} order by interview_ms desc nulls last, sheet_row desc limit 1500`,
       scope === null ? [] : [`%,${scope},%`]),
@@ -400,11 +400,11 @@ export async function submitRsa(caller: Caller, key: string, body: Record<string
   return submitPrep(caller, key, rsaBody, src, { trusted: true });
 }
 
+/** Any signed-in PSM may open and submit any interview row by key (same as RSA, not scoped to who it is assigned to) —
+ * the Prep list itself defaults to "mine", with "Total" to browse and pick up someone else's candidate. */
 export async function loadRow(caller: Caller, key: string) {
   const t = (await q(`select * from psm_tracker.prep_rows where row_key = $1`, [key])).rows[0];
-  const scope = ACCESS(caller);
-  // Another PSM's row looks exactly like a missing one.
-  if (!t || (scope !== null && !String(t.assigned_emails).includes(`,${scope},`))) throw notFound('Prep row not found.');
+  if (!t) throw notFound('Prep row not found.');
   return t;
 }
 
@@ -471,6 +471,8 @@ export async function submitPrep(caller: Caller, key: string, body: Record<strin
   try { f = JSON.parse(t.fields_json || '{}'); } catch { /* ignore */ }
   // a drill-down detail was given but no completion time yet: stamp it now instead of leaving the column blank
   if (!('ddDoneAt' in sub) && !cellText(f.ddDoneAt) && PREP_GROUPS.drilldown.some((k) => k !== 'ddDoneAt' && sub[k])) sub.ddDoneAt = nowDoneAt();
+  // someone picked up a candidate nobody had claimed yet: credit them as who gave the prep, instead of leaving it blank
+  if (!opts.trusted && !('prepBy' in sub) && !cellText(f.prepBy)) sub.prepBy = (await userMatcher()).canonical(caller.name);
   const changed = Object.fromEntries(Object.entries(sub).filter(([k, v]) => cellText(f[k]) !== v));
   const now = formatTimestamp();
   await q(`update psm_tracker.prep_rows set sub_json = $2, submitted_by = $3, submitted_at = $4, write_status = 'PENDING', write_error = '', write_attempts = 0 where row_key = $1`,

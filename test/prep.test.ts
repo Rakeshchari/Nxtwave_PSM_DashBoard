@@ -183,7 +183,7 @@ test('PSM submits prep: exactly those cells are written, formats right, and nobo
   assert.deepEqual(g.audit.map((a: any) => a.action), ['WRITTEN', 'SUBMIT']);
 });
 
-test('drilldown + RSA fields; a wrong dropdown value is refused; another PSM cannot see or edit the row', async () => {
+test('drilldown + RSA fields; a wrong dropdown value is refused; another PSM may still open the row by key and submit for it, but it stays off their own "mine" list', async () => {
   const w = await setup([row('Cand', '9876500001', 'Acme', 'PSM 1')]);
   await runSync({ mode: 'full' });
   const ok = await expectOk(w.api('psm1@example.com', 'POST', `prep/${K(2)}/submit`, {
@@ -198,12 +198,34 @@ test('drilldown + RSA fields; a wrong dropdown value is refused; another PSM can
 
   const bad = await w.api('psm1@example.com', 'POST', `prep/${K(2)}/submit`, { prepGiven: 'maybe' });
   assert.equal(bad.status, 400);
-  assert.equal((await w.api('psm2@example.com', 'GET', `prep/${K(2)}`)).status, 404);
-  assert.equal((await w.api('psm2@example.com', 'POST', `prep/${K(2)}/submit`, { prepGiven: 'Yes' })).status, 404);
+  // psm2 picks it up from Total: can open it by key and submit, even though it was never assigned to them...
+  assert.equal((await w.api('psm2@example.com', 'GET', `prep/${K(2)}`)).status, 200);
+  const given = await expectOk(w.api('psm2@example.com', 'POST', `prep/${K(2)}/submit`, { prepGiven: 'Yes' }));
+  assert.equal(given.row.prepGiven, 'Yes');
+  // ...but "Prep given by" already said "PSM 1" (from the sheet), so psm2 submitting does not relabel it as theirs
+  assert.equal(given.row.prepBy, 'PSM 1');
   const mine = await expectOk(w.api('psm2@example.com', 'GET', 'prep'));
-  assert.equal(mine.rows.length, 0);
+  assert.equal(mine.rows.length, 0, 'their default "mine" list is unaffected');
+  const total = await expectOk(w.api('psm2@example.com', 'GET', 'prep?total=1'));
+  assert.equal(total.rows.length, 1, 'but Total shows every interview');
   const admin = await expectOk(w.api('admin@example.com', 'GET', 'prep'));
   assert.equal(admin.rows.length, 1);
+});
+
+test('a candidate nobody has claimed yet: "Prep given by" is credited to whoever submits first, then the row is theirs', async () => {
+  const w = await setup([row('Unclaimed', '9876500009', 'Acme', '')]); // no ISE has picked a PSM yet
+  await runSync({ mode: 'full' });
+  const before = await expectOk(w.api('psm2@example.com', 'GET', `prep/${K(2)}`));
+  assert.equal(before.row.prepBy, '');
+  const after = await expectOk(w.api('psm2@example.com', 'POST', `prep/${K(2)}/submit`, { ddBy: 'Rakesh' }));
+  assert.equal(after.row.prepBy, 'PSM 2', 'credited to whoever picked it up');
+  const r = (w.src.files.get(SHEET)!.tabs[0].values as string[][])[1];
+  assert.equal(r[COL('Prep given by')], 'PSM 2');
+  const mine = await expectOk(w.api('psm2@example.com', 'GET', 'prep'));
+  assert.equal(mine.rows.length, 1, 'now shows on their own "mine" list too, via the normal assigned_emails match');
+  // a second submission by someone else does not relabel it again
+  const other = await expectOk(w.api('psm1@example.com', 'POST', `prep/${K(2)}/submit`, { ddRemarks: 'also helped' }));
+  assert.equal(other.row.prepBy, 'PSM 2');
 });
 
 test('Completion Date & Time is stamped automatically the first time a drill-down detail is saved, and never overwritten after', async () => {
@@ -227,8 +249,8 @@ test('the standalone RSA tab: every row (not scoped to a PSM), latest interview 
   ]);
   await runSync({ mode: 'full' });
 
-  // psm2 did not submit this prep row and cannot even see it on /prep, but RSA calls cut across every row
-  assert.equal((await w.api('psm2@example.com', 'GET', `prep/${K(2)}`)).status, 404);
+  // psm2 is not assigned this prep row (it wouldn't show on their default /prep list), but RSA calls cut across every row
+  assert.equal((await w.api('psm2@example.com', 'GET', `prep/${K(2)}`)).status, 200);
   const list = await expectOk(w.api('psm2@example.com', 'GET', 'rsa'));
   assert.deepEqual(list.rows.map((r: any) => r.candidate), ['Later', 'Earlier']); // latest interview first
 

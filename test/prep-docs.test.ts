@@ -32,7 +32,7 @@ test('docTabs reads every tab, child tabs and tables included', () => {
   assert.equal(tabs[0].text, 'Q1\na | b\n');
 });
 
-test('generate: assigned PSM only, own company tabs only, backup model, everyone can read', async () => {
+test('generate: any signed-in PSM, own company tabs only, backup model, everyone can read', async () => {
   const w = await world();
   const add = (key: string, row: number, company: string, doc: string, emails: string, round = 'TR1') =>
     w.sql(`insert into psm_tracker.prep_rows (row_key, sheet_row, present, company_name, candidate_name, assigned_emails, fields_json) values ($1, $2, true, $3, 'Rakesh', $4, $5)`,
@@ -56,7 +56,8 @@ test('generate: assigned PSM only, own company tabs only, backup model, everyone
   try {
     const opts = await expectOk(w.api('psm1@example.com', 'GET', 'prep/P%3A5/drilldowns'));
     assert.deepEqual(opts.docs.map((d: any) => d.docId), [OWN]);
-    assert.equal((await w.api('psm2@example.com', 'GET', 'prep/P%3A5/drilldowns')).status, 404);
+    // not assigned to this row, but can still open it (e.g. picked up from Total) — still only ITS OWN company's docs
+    assert.deepEqual((await expectOk(w.api('psm2@example.com', 'GET', 'prep/P%3A5/drilldowns'))).docs.map((d: any) => d.docId), [OWN]);
 
     const me = { email: 'psm1@example.com', name: 'PSM 1', role: 'PSM' } as any;
     await assert.rejects(generatePrepDoc(me, 'P:5', { tabs: [`${OTHER}/t.0`] }, fakeFetch));

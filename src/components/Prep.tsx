@@ -52,15 +52,21 @@ export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpe
 }) {
   const toast = useToast();
   const [res, setRes] = useState<any>(null);
-  const [view, setView] = useState<'todo' | 'done' | 'all'>('todo');
+  const [view, setView] = useState<'todo' | 'done' | 'all' | 'total'>('todo');
   const [q, setQ] = useState('');
   const [company, setCompany] = useState('');
   const [day, setDay] = useState('');
   const [kind, setKind] = useState<'' | 'yet' | 'tbf'>('');
   const [limit, setLimit] = useState(100);
+  // hidden only when it would just repeat the admin's already-unscoped team overview
+  const canTotal = !(adminView && !scopeAs);
   const load = useCallback(() => {
-    api('GET', `prep${scopeAs ? `?viewAs=${encodeURIComponent(scopeAs)}` : ''}`).then(setRes).catch((e) => toast(e.message, true));
-  }, [scopeAs, toast]);
+    const params = new URLSearchParams();
+    if (scopeAs) params.set('viewAs', scopeAs);
+    if (view === 'total' && canTotal) params.set('total', '1');
+    const qs = params.toString();
+    api('GET', `prep${qs ? `?${qs}` : ''}`).then(setRes).catch((e) => toast(e.message, true));
+  }, [scopeAs, view, canTotal, toast]);
   useEffect(() => { load(); }, [load, stamp]);
 
   const rows: PrepRow[] = res?.rows ?? [];
@@ -71,12 +77,13 @@ export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpe
   const filtered = !!(company || day || kind);
   const term = q.trim().toLowerCase();
   const shown = rows
-    .filter((r) => (view === 'all' ? true : view === 'done' ? !!r.prepGiven : isOpen(r)))
+    .filter((r) => (view === 'all' || view === 'total' ? true : view === 'done' ? !!r.prepGiven : isOpen(r)))
     .filter((r) => !company || r.company === company)
     .filter((r) => !day || dayOf(r.interviewMs) === day)
     .filter((r) => !kind || dateKind(r.interviewDate) === kind)
     .filter((r) => !term || [r.candidate, r.mobile, r.company, r.round, r.za, r.status, r.prepBy, r.jobId].join(' ').toLowerCase().includes(term))
-    .sort((a, b) => (view === 'todo' ? (a.interviewMs ?? 9e15) - (b.interviewMs ?? 9e15) : (b.interviewMs ?? 0) - (a.interviewMs ?? 0)));
+    // Total: soonest interview first, so the nearest candidates needing prep surface first
+    .sort((a, b) => (view === 'todo' || view === 'total' ? (a.interviewMs ?? 9e15) - (b.interviewMs ?? 9e15) : (b.interviewMs ?? 0) - (a.interviewMs ?? 0)));
 
   if (!res) return <Empty>Loading…</Empty>;
   const sheet = res.sheet;
@@ -94,6 +101,7 @@ export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpe
       <div className="toolbar">
         {([['todo', 'To prep'], ['done', 'Prep given'], ['all', 'All']] as const).map(([k, l]) => (
           <button key={k} className={'chip' + (view === k ? ' on' : '')} onClick={() => setView(k)}>{l} <b className="tnum">{counts[k]}</b></button>))}
+        {canTotal && <button className={'chip' + (view === 'total' ? ' on' : '')} onClick={() => setView('total')} title="Every interview, not just yours — to pick up a candidate nobody has prepped yet">Total</button>}
         <input type="search" placeholder="Search candidate, mobile, company, round…" value={q} onChange={(e) => setQ(e.target.value)} />
         <select value={company} onChange={(e) => setCompany(e.target.value)} aria-label="Company">
           <option value="">All companies</option>
@@ -109,17 +117,17 @@ export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpe
         {sheet.link && <a className="btn ghost sm spacer" href={sheet.link} target="_blank" rel="noreferrer"><Icon name="sheet" size={14} /> Open the sheet</a>}
       </div>
       {!shown.length ? (
-        <div className="panel"><Empty icon="inbox">{view === 'todo' ? 'Nothing waiting for prep. When an ISE picks you in “Prep given by”, the interview appears here and you get a notification.' : 'No interviews match.'}</Empty></div>
+        <div className="panel"><Empty icon="inbox">{view === 'todo' ? 'Nothing waiting for prep. When an ISE picks you in “Prep given by”, the interview appears here and you get a notification.' : view === 'total' ? 'No interviews yet.' : 'No interviews match.'}</Empty></div>
       ) : (
         <div className="panel table-wrap"><table>
-          <thead><tr><th>Candidate</th><th>Company</th><th>Interview</th><th>Round</th>{adminView && <th>PSM</th>}<th>Prep</th><th></th></tr></thead>
+          <thead><tr><th>Candidate</th><th>Company</th><th>Interview</th><th>Round</th>{(adminView || view === 'total') && <th>PSM</th>}<th>Prep</th><th></th></tr></thead>
           <tbody>{shown.slice(0, limit).map((r) => (
             <tr key={r.key} className="click" onClick={() => setOpenKey(r.key)}>
               <td><Person name={r.candidate} sub={r.mobile} /></td>
               <td><b>{r.company || '—'}</b><div className="small muted">{r.product}</div></td>
               <td className="small">{r.interviewDate || '—'}<div className="muted">{r.interviewTime}</div></td>
               <td className="small"><b>{r.round || '—'}</b><div className="muted cell-clip" title={r.za}>{r.za}</div></td>
-              {adminView && <td className="small">{r.prepBy || '—'}</td>}
+              {(adminView || view === 'total') && <td className="small">{r.prepBy || <span className="muted">Nobody yet</span>}</td>}
               <td>{r.prepGiven ? <Pill label={r.prepGiven} kind={tone(r.prepGiven)} /> : <Pill label="To prep" kind="OnHold" />}
                 {r.write.status === 'PENDING' && <div className="small warn-text">waiting to write</div>}
                 {r.write.status === 'FAILED' && <div className="small" style={{ color: 'var(--bad-ink)' }}>not written</div>}</td>
