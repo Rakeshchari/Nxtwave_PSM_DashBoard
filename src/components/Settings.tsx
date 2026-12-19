@@ -102,7 +102,7 @@ export function SettingsAdmin({ onChanged }: { onChanged: () => void }) {
       const code: string = await new Promise((resolve, reject) => {
         google.accounts.oauth2.initCodeClient({
           client_id: cfg.googleClientId, ux_mode: 'popup', select_account: true,
-          scope: 'openid email https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/documents.readonly https://www.googleapis.com/auth/drive.file',
+          scope: 'openid email https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/documents https://www.googleapis.com/auth/drive.file',
           callback: (r: any) => (r.code ? resolve(r.code) : reject(new Error(r.error_description || r.error || 'Cancelled'))),
           error_callback: (e: any) => reject(new Error(e?.message || e?.type || 'Cancelled')),
         }).requestCode();
