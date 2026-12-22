@@ -120,15 +120,15 @@ export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpe
         <div className="panel"><Empty icon="inbox">{view === 'todo' ? 'Nothing waiting for prep. When an ISE picks you in “Prep given by”, the interview appears here and you get a notification.' : view === 'total' ? 'No interviews yet.' : 'No interviews match.'}</Empty></div>
       ) : (
         <div className="panel table-wrap"><table>
-          <thead><tr><th>Candidate</th><th>Company</th><th>Interview</th><th>Round</th>{(adminView || view === 'total') && <th>PSM</th>}<th>Prep</th><th></th></tr></thead>
+          <thead><tr><th>Candidate</th><th>Company</th><th>Interview</th><th>Round</th><th>Prep</th><th></th></tr></thead>
           <tbody>{shown.slice(0, limit).map((r) => (
             <tr key={r.key} className="click" onClick={() => setOpenKey(r.key)}>
               <td><Person name={r.candidate} sub={r.mobile} /></td>
               <td><b>{r.company || '—'}</b><div className="small muted">{r.product}</div></td>
               <td className="small">{r.interviewDate || '—'}<div className="muted">{r.interviewTime}</div></td>
               <td className="small"><b>{r.round || '—'}</b><div className="muted cell-clip" title={r.za}>{r.za}</div></td>
-              {(adminView || view === 'total') && <td className="small">{r.prepBy || <span className="muted">Nobody yet</span>}</td>}
               <td>{r.prepGiven ? <Pill label={r.prepGiven} kind={tone(r.prepGiven)} /> : <Pill label="To prep" kind="OnHold" />}
+                {(adminView || view === 'total') && <div className="small muted" style={{ marginTop: 4 }}>PSM: {r.prepBy || 'Nobody yet'}</div>}
                 {r.write.status === 'PENDING' && <div className="small warn-text">waiting to write</div>}
                 {r.write.status === 'FAILED' && <div className="small" style={{ color: 'var(--bad-ink)' }}>not written</div>}</td>
               <td style={{ textAlign: 'right' }}>
