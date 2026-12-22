@@ -359,8 +359,8 @@ export async function listPrep(caller: Caller, opts: { viewAs?: string | null; t
   // "Total": every interview, not just the ones assigned to me — to browse and pick up someone else's candidate.
   const scope = opts.total ? null : caller.role === 'ADMIN' ? (opts.viewAs ? opts.viewAs.toLowerCase() : null) : caller.email;
   const [r, w, { id, tab }, who, lastRead, lastError] = await Promise.all([
-    q(`select * from psm_tracker.prep_rows where present = true ${scope === null ? `and assigned_emails <> ','` : `and assigned_emails like $1`} order by interview_ms desc nulls last, sheet_row desc limit 1500`,
-      scope === null ? [] : [`%,${scope},%`]),
+    q(`select * from psm_tracker.prep_rows where present = true ${opts.total ? '' : scope === null ? `and assigned_emails <> ','` : `and assigned_emails like $1`} order by interview_ms desc nulls last, sheet_row desc limit 1500`,
+      scope === null || opts.total ? [] : [`%,${scope},%`]),
     prepWriter(), drillTarget(), userMatcher(), getSetting(S.DRILL_LAST_READ), getSetting(S.DRILL_LAST_ERROR),
   ]);
   const rows = r.rows.map((t) => shape(t, !!w));
