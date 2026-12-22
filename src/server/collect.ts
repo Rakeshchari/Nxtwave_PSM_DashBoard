@@ -58,7 +58,7 @@ export async function collectList(caller: Caller, viewAs?: string | null) {
   const target = caller.role === 'ADMIN' && viewAs ? viewAs : caller.role === 'ADMIN' ? '' : caller.email;
   const names = target ? await pcNamesOf(target) : [];
   const maps = await iseMaps();
-  const rows = (await q(`select row_key, candidate_name, company_name, interview_ms, fields_json, assigned_emails from psm_tracker.prep_rows where present = true order by interview_ms desc nulls last, sheet_row desc limit 3000`)).rows;
+  const rows = (await q(`select row_key, candidate_name, mobile, company_name, interview_ms, fields_json, assigned_emails from psm_tracker.prep_rows where present = true order by interview_ms desc nulls last, sheet_row desc limit 3000`)).rows;
   const out = [];
   for (const r of rows) {
     const f = parse(r.fields_json);
@@ -68,7 +68,7 @@ export async function collectList(caller: Caller, viewAs?: string | null) {
     if (target && !assignedToMe && !(ise && names.some((n) => matchesPc(ise, n)))) continue;
     if (!target && !ise) continue;
     out.push({
-      key: String(r.row_key), candidate: cellText(r.candidate_name), company: cellText(r.company_name), round: f.round ?? '', interviewDate: f.interviewDate ?? '', status: f.status ?? '',
+      key: String(r.row_key), candidate: cellText(r.candidate_name), mobile: cellText(r.mobile), company: cellText(r.company_name), round: f.round ?? '', interviewDate: f.interviewDate ?? '', status: f.status ?? '',
       rejected: REJECTED.test(f.status ?? ''), ddLink: f.ddLink ?? '', ise, product: f.product ?? '', callBy: f.ddBy ?? '',
     });
     if (out.length >= 1500) break;

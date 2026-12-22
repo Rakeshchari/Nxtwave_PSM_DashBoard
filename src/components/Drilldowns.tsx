@@ -230,7 +230,7 @@ export function Overview({ a, onBack }: { a: Analysis; onBack: () => void }) {
 
 
 // ------------------------------------------------------------------ add a drill-down from a call transcript
-interface CRow { key: string; candidate: string; company: string; round: string; interviewDate: string; status: string; rejected: boolean; ddLink: string; ise: string; product: string }
+interface CRow { key: string; candidate: string; mobile: string; company: string; round: string; interviewDate: string; status: string; rejected: boolean; ddLink: string; ise: string; product: string }
 
 function Collect({ stamp }: { stamp: string }) {
   const toast = useToast();
@@ -243,14 +243,14 @@ function Collect({ stamp }: { stamp: string }) {
   useEffect(() => { load(); }, [stamp]); // eslint-disable-line react-hooks/exhaustive-deps
   const view = useMemo(() => {
     const t = q.trim().toLowerCase();
-    return (rows ?? []).filter((r) => (f === 'all' || (f === 'done' ? !!r.ddLink : r.rejected && !r.ddLink)) && (!t || `${r.candidate} ${r.company} ${r.round}`.toLowerCase().includes(t)));
+    return (rows ?? []).filter((r) => (f === 'all' || (f === 'done' ? !!r.ddLink : r.rejected && !r.ddLink)) && (!t || `${r.candidate} ${r.mobile} ${r.company} ${r.round}`.toLowerCase().includes(t)));
   }, [rows, f, q]);
   if (!rows) return <Empty>Loading…</Empty>;
   const count = (fn: (r: CRow) => boolean) => rows.filter(fn).length;
   return (
     <div>
       <div className="toolbar">
-        <input type="search" placeholder="Search candidate or company…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" placeholder="Search candidate, mobile or company…" value={q} onChange={(e) => setQ(e.target.value)} />
         <button className={'chip' + (f === 'todo' ? ' on' : '')} onClick={() => setF('todo')}>To collect <b className="tnum">{count((r) => r.rejected && !r.ddLink)}</b></button>
         <button className={'chip' + (f === 'done' ? ' on' : '')} onClick={() => setF('done')}>Has a drill-down <b className="tnum">{count((r) => !!r.ddLink)}</b></button>
         <button className={'chip' + (f === 'all' ? ' on' : '')} onClick={() => setF('all')}>All <b className="tnum">{rows.length}</b></button>
@@ -264,7 +264,7 @@ function Collect({ stamp }: { stamp: string }) {
               <tbody>
                 {view.slice(0, 200).map((r) => (
                   <tr key={r.key}>
-                    <td><b style={{ fontWeight: 600 }}>{r.candidate || '—'}</b></td>
+                    <td><b style={{ fontWeight: 600 }}>{r.candidate || '—'}</b>{r.mobile && <div className="small muted tnum" style={{ fontSize: 12, marginTop: 2 }}>{r.mobile}</div>}</td>
                     <td>{r.company}</td><td>{r.round || '—'}</td><td className="small">{r.interviewDate || '—'}</td>
                     <td className="small">{r.status || <span className="muted">—</span>}</td>
                     <td style={{ textAlign: 'right' }}>
