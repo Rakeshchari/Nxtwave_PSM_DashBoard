@@ -103,7 +103,7 @@ export function PrepPage({ scopeAs, adminView, stamp, onChanged, openKey, setOpe
           <button key={k} className={'chip' + (view === k ? ' on' : '')} onClick={() => setView(k)}>{l} <b className="tnum">{counts[k]}</b></button>))}
         {canTotal && <button className={'chip' + (view === 'total' ? ' on' : '')} onClick={() => setView('total')} title="Every interview, not just yours — to pick up a candidate nobody has prepped yet">Total</button>}
         <input type="search" placeholder="Search candidate, mobile, company, round…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <select value={company} onChange={(e) => setCompany(e.target.value)} aria-label="Company">
+        <select value={company} onChange={(e) => setCompany(e.target.value)} aria-label="Company" style={{ width: 200, maxWidth: '100%' }}>
           <option value="">All companies</option>
           {companies.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
