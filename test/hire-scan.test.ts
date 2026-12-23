@@ -72,3 +72,35 @@ test('reads per run are limited, and the hired list reaches the dashboard, scope
   assert.equal((await w.api('psm1@example.com', 'POST', 'admin/hires')).status, 403);
   assert.equal((await expectOk(w.api('admin@example.com', 'GET', 'admin/hires'))).sheets, 2);
 });
+
+test('findAllHires: includes people outside every pool and reads their name', async () => {
+  const { findAllHires } = await import('../src/server/hired-scan');
+  assert.deepEqual(findAllHires([HEAD, ['Rakesh', '9876500001', '', 'Selected', 'Hired'], ['Outsider', '9000000009', '', 'Selected', 'Joined'], ['No', '9000000008', '', '', 'Rejected']])
+    .map((h) => [h.name, h.mobile]), [['Rakesh', '9876500001'], ['Outsider', '9000000009']]);
+});
+
+test('a company in progress is checked every run: a hire nobody owns reaches the ISE follower, an unchanged sheet is not re-read, sheets stay unwritten', async () => {
+  const w = await world();
+  const S3 = 'inprogress_company_sheet_000000000000000';
+  await w.sql(`update psm_tracker.users set pc_names = 'Akanksha' where email = 'psm3@example.com'`);
+  await w.sql(`insert into psm_tracker.crp_companies (key, row_no, company, role, job_id, month, stage, ise, links) values ('c3', 5, 'Calix', 'Business Analyst', 'J-c3', 'Dec', 'Interview in progress', 'Akanksha', $1)`,
+    [JSON.stringify({ company: `https://docs.google.com/spreadsheets/d/${S3}/edit` })]);
+  w.src.add(S3, [{ title: 'JD-1', values: [HEAD, ['Loghashri', '9361354678', '', 'Selected', 'Selected']] }], new Date('2026-11-26T03:30:00Z'));
+
+  await scanHires({ src: w.src });                       // first pass: history, silent
+  assert.deepEqual(await w.sql(`select * from psm_tracker.notifications where type = 'HIRED'`), []);
+
+  const reads = w.src.reads[S3];
+  assert.equal((await scanHires({ src: w.src })).scanned, 0, 'unchanged: only the cheap modified-time check');
+  assert.equal(w.src.reads[S3], reads, 'its tabs were not read again');
+
+  w.src.edit(S3, 'JD-1', [HEAD, ['Loghashri', '9361354678', '', 'Selected', 'Hired']], new Date('2026-11-26T03:34:00Z'));
+  const r = await scanHires({ src: w.src });               // minutes later, not a day later
+  assert.equal(r.found, 1);
+  const n = await w.sql(`select psm_email, company_name, candidate_name, message from psm_tracker.notifications where type = 'HIRED'`);
+  assert.deepEqual(n.map((x) => [x.psm_email, x.company_name, x.candidate_name]), [['psm3@example.com', 'Calix', 'Loghashri']]);
+
+  assert.equal((await scanHires({ src: w.src })).found, 0);
+  assert.equal((await w.sql(`select * from psm_tracker.notifications where type = 'HIRED'`)).length, 1, 'never twice');
+  assert.equal(w.src.writes.length, 0);
+});
