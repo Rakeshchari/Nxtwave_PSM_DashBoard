@@ -1,5 +1,5 @@
 /**
- * The hire scan. Companies still to start or in progress are checked on every run; the rest once a day. A new hire notifies
+ * The hire scan. Companies still to start, in progress, or changed in the last few days are checked on every run; the rest once a day. A recorded hire that never produced an alert is caught up. A new hire notifies
  * the candidate's PSM and whoever follows the company's ISE, even when nobody owns the candidate. Sheets are only ever read.
  * The portal only watches the company sheets of the current months, but people are hired in older
  * companies too. This opens every company sheet of every month (read-only), a few per minute so Google's read limit is
@@ -56,11 +56,16 @@ export function findHires(values: Values, pool: Set<string>): { mobile: string; 
 
 const istMs = (ts: string) => Date.parse(ts.replace(' ', 'T') + '+05:30');
 
-interface SheetJob { id: string; company: string; role: string; jobId: string; active: boolean }
+interface SheetJob { id: string; company: string; role: string; jobId: string; active: boolean; recent: boolean }
+
+/** A company whose Final Status in the Main sheet changed in the last few days (e.g. just closed or marked hired) is still worth watching. */
+const RECENT_MS = 3 * DAY_MS;
+/** Hires older than this are history and are never caught up. */
+const CATCH_UP_MS = 14 * DAY_MS;
 
 /** Every distinct company sheet in the Main sheet's list, whatever its month. */
-async function companySheets(): Promise<SheetJob[]> {
-  const rows = (await q(`select company, role, job_id, stage, final_status, links from psm_tracker.crp_companies where present = true and links like '%"company"%' order by row_no`)).rows;
+async function companySheets(nowMs = istMs(formatTimestamp())): Promise<SheetJob[]> {
+  const rows = (await q(`select company, role, job_id, stage, final_status, links, changed_at, changed_cols from psm_tracker.crp_companies where present = true and links like '%"company"%' order by row_no`)).rows;
   const byId = new Map<string, SheetJob>();
   for (const r of rows) {
     let link = '';
@@ -68,10 +73,12 @@ async function companySheets(): Promise<SheetJob[]> {
     const id = parseSheetLink(link).id;
     if (!id) continue;
     // a company still to start or in progress is watched all day; a sheet shared by several rows is watched if any of them is
-    const active = ACTIVE_STAGE.test(cellText(r.stage)) && !/closed/i.test(cellText(r.final_status));
+    const open = ACTIVE_STAGE.test(cellText(r.stage)) && !/closed/i.test(cellText(r.final_status));
+    const changed = cellText(r.changed_at), recent = /final status/i.test(cellText(r.changed_cols)) && !!changed && nowMs - istMs(changed) <= RECENT_MS;
+    const active = open || recent;
     const seen = byId.get(id);
-    if (seen) seen.active ||= active;
-    else byId.set(id, { id, company: cellText(r.company), role: cellText(r.role), jobId: cellText(r.job_id), active });
+    if (seen) { seen.active ||= active; seen.recent ||= recent; }
+    else byId.set(id, { id, company: cellText(r.company), role: cellText(r.role), jobId: cellText(r.job_id), active, recent });
   }
   return [...byId.values()];
 }
@@ -84,11 +91,11 @@ export async function scanHires(opts: { src?: SheetSource; maxReads?: number; bu
   if (!lease) return { ...out, skipped: true };
   try {
     const maxReads = opts.maxReads ?? 25, budget = opts.budgetMs ?? 40_000, started = Date.now();
-    const sheets = await companySheets();
+    const now = formatTimestamp(), nowMs = istMs(now);
+    const sheets = await companySheets(nowMs);
     if (!sheets.length) return out;
     const pool = new Set((await q(`select mobile from psm_tracker.candidates where active = true`)).rows.map((r) => String(r.mobile)).filter((m) => !isNoMobile(m)));
     const state = new Map((await q(`select sheet_id, scanned_at, error from psm_tracker.hire_scan`)).rows.map((r) => [String(r.sheet_id), r]));
-    const now = formatTimestamp(), nowMs = istMs(now);
     const baseline = (await getSetting(S.HIRE_BASELINE)) === '1';
     // never scanned first, then the longest ago; a sheet that failed is tried again after 6 hours, a good one after a day
     const due = sheets.filter((s) => { const t = state.get(s.id); return !t || nowMs - istMs(String(t.scanned_at)) > (t.error ? 6 : 24) * 3_600_000; })
@@ -147,6 +154,7 @@ export async function scanHires(opts: { src?: SheetSource; maxReads?: number; bu
                  on conflict (sheet_id) do update set scanned_at = excluded.scanned_at, error = excluded.error`, [sheet.id, sheet.company, now, msg.slice(0, 300)]);
       }
     }
+    if (baseline) out.found += await catchUpHires(sheets, now, nowMs);
     const left = (await q(`select count(*)::int as n from psm_tracker.hire_scan`)).rows[0].n as number;
     out.remaining = Math.max(0, due.length - out.scanned);
     if (!baseline && left >= sheets.length) await setSetting(S.HIRE_BASELINE, '1'); // the first full pass is done: from now on a new hire notifies
@@ -154,6 +162,28 @@ export async function scanHires(opts: { src?: SheetSource; maxReads?: number; bu
   } finally {
     await releaseLease(lease, S.HIRE_LEASE);
   }
+}
+
+/**
+ * A hire that is already on record but never produced an alert (older versions skipped candidates without a PSM, and a
+ * hire that is already recorded is not "new" any more). For companies that changed recently, and hires found within the last
+ * two weeks, send the alert now. A hire that already has an alert is left alone, so this can run on every scan.
+ */
+async function catchUpHires(sheets: SheetJob[], now: string, nowMs: number): Promise<number> {
+  const recent = new Map(sheets.filter((s) => s.recent).map((s) => [s.id, s]));
+  if (!recent.size) return 0;
+  const cutoff = formatTimestamp(new Date(nowMs - CATCH_UP_MS));
+  const hires = (await q(`select mobile, sheet_id from psm_tracker.hires where found_at >= $1`, [cutoff])).rows.filter((r) => recent.has(String(r.sheet_id)));
+  if (!hires.length) return 0;
+  const alerted = (await q(`select event_id from psm_tracker.notifications where type = 'HIRED'`)).rows.map((r) => String(r.event_id));
+  let sent = 0;
+  for (const r of hires) {
+    const prefix = `HIRED:${r.mobile}:${r.sheet_id}`;
+    if (alerted.some((e) => e.startsWith(prefix))) continue;
+    await notifyHire({ mobile: String(r.mobile), name: '' }, recent.get(String(r.sheet_id))!, now);
+    sent++;
+  }
+  return sent;
 }
 
 /** Tells the candidate's own PSM and every PSM following this company's ISE; nobody twice, and not at all for the same hire again. */

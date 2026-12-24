@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findHires, hireScanStatus, scanHires } from '../src/server/hired-scan';
 import { hiredList } from '../src/server/hired';
+import { formatTimestamp } from '../src/core';
 import { expectOk, world } from './helpers';
 
 const S1 = 'oldcompany_sheet_one_0000000000000000000';
@@ -101,6 +102,32 @@ test('a company in progress is checked every run: a hire nobody owns reaches the
   assert.deepEqual(n.map((x) => [x.psm_email, x.company_name, x.candidate_name]), [['psm3@example.com', 'Calix', 'Loghashri']]);
 
   assert.equal((await scanHires({ src: w.src })).found, 0);
+  assert.equal((await w.sql(`select * from psm_tracker.notifications where type = 'HIRED'`)).length, 1, 'never twice');
+  assert.equal(w.src.writes.length, 0);
+});
+
+test('catch-up: a hire already on record with no alert reaches the ISE follower once, for a recently changed company only', async () => {
+  const w = await world();
+  const NEW = 'recent_company_sheet_0000000000000000000', OLD = 'stale_company_sheet_00000000000000000000';
+  await w.sql(`update psm_tracker.users set pc_names = 'Akanksha' where email = 'psm3@example.com'`);
+  const now = formatTimestamp();
+  const add = (key: string, id: string, cols: string, changed: string) => w.sql(
+    `insert into psm_tracker.crp_companies (key, row_no, company, role, job_id, month, stage, ise, links, changed_at, changed_cols) values ($1, 5, $2, 'BA', $3, 'Dec', 'Interview Done', 'Akanksha', $4, $5, $6)`,
+    [key, key === 'n' ? 'Calix' : 'Stale Co', 'J-' + key, JSON.stringify({ company: `https://docs.google.com/spreadsheets/d/${id}/edit` }), changed, cols]);
+  await add('n', NEW, 'Final Status', now);
+  await add('o', OLD, 'Final Status', '2026-01-01 10:00:00');
+  w.src.add(NEW, [{ title: 'JD-1', values: [HEAD, ['Loghashri', '9361354678', '', 'Selected', 'Hired']] }]);
+  w.src.add(OLD, [{ title: 'JD-1', values: [HEAD, ['Someone', '9361354679', '', 'Selected', 'Hired']] }]);
+  await w.sql(`insert into psm_tracker.candidates (code, name, mobile, psm_email, active) values ('CAND-0209', 'Loghashri C', '9361354678', null, true), ('CAND-0210', 'Someone', '9361354679', null, true)`);
+  await w.sql(`insert into psm_tracker.settings (key, value) values ('hire_scan_baseline', '1') on conflict (key) do update set value = '1'`);
+  for (const [m, s, c] of [['9361354678', NEW, 'Calix'], ['9361354679', OLD, 'Stale Co']])
+    await w.sql(`insert into psm_tracker.hires (mobile, sheet_id, company, role, tab, status, found_at) values ($1,$2,$3,'BA','JD-1','Hired',$4)`, [m, s, c, now]);
+  await w.sql(`insert into psm_tracker.hire_scan (sheet_id, company, scanned_at, tabs, hires, error) values ($1,'Calix',$3,1,1,''), ($2,'Stale Co',$3,1,1,'')`, [NEW, OLD, now]);
+
+  await scanHires({ src: w.src });
+  const n = await w.sql(`select psm_email, company_name from psm_tracker.notifications where type = 'HIRED'`);
+  assert.deepEqual(n.map((x) => [x.psm_email, x.company_name]), [['psm3@example.com', 'Calix']], 'only the recently changed company is caught up');
+  await scanHires({ src: w.src });
   assert.equal((await w.sql(`select * from psm_tracker.notifications where type = 'HIRED'`)).length, 1, 'never twice');
   assert.equal(w.src.writes.length, 0);
 });
