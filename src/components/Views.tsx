@@ -27,6 +27,8 @@ const PILL_KIND: Record<string, string> = { [NOT_YET]: 'x', 'Not Started': 'x' }
 interface Common { data: any; openHistory: (mobile: string) => void; allScope: boolean }
 type Go = (tab: string, f?: Partial<Filters>) => void;
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 function greeting() {
   const h = Number(new Date().toLocaleString('en-US', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }));
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
@@ -44,6 +46,7 @@ export function Overview({ data, openHistory, allScope, go, markRead, me }: Comm
   const rows: any[] = data.candidates;
   const apps = rows.filter((r) => r.company);
   const people = new Set(apps.map((r) => r.mobile)).size;
+  const hiredNow = (data.hires ?? []) as any[];
   const kpis: [string, number, string, string, () => void, string?][] = [
     [allScope ? 'Candidates in pools' : 'Assigned to you', o.totalAssigned, 'users', 'tone-info', () => go('pool'), `${people} found in company sheets`],
     ['Shortlisted', o.shortlisted, 'spark', 'tone-info', () => go('candidates')],
@@ -52,6 +55,8 @@ export function Overview({ data, openHistory, allScope, go, markRead, me }: Comm
     ['In HR / final', o.inHrFinal, 'user', 'tone-neutral', () => go('candidates', { group: 'HR & Final' })],
     ['Selected', o.selected, 'trophy', 'tone-good', () => go('candidates', { overall: 'Selected' })],
     ['Rejected', o.rejected, 'x', 'tone-bad', () => go('candidates', { overall: 'Rejected' })],
+    ['Hired', hiredNow.length, 'trophy', 'tone-good', () => go('candidates', { overall: 'Hired' }),
+      allScope ? 'all companies' : `${hiredNow.filter((h) => h.mine).length} yours · ${hiredNow.filter((h) => !h.mine).length} from your companies`],
     ['Need preparation', o.preparation, 'book', 'tone-warn', () => go('preparation')],
   ];
   const decided = o.selected + o.rejected;
@@ -486,11 +491,17 @@ export function Candidates({ data, openHistory, allScope, filters, setFilters }:
   const counts: Record<string, number> = {};
   rows.forEach((r) => { const k = overallOf(r); counts[k] = (counts[k] ?? 0) + 1; });
   // Hired: everyone found hired in ANY company sheet (every month), each with the company
-  const hires: any[] = data.hires ?? [];
+  const allHires: any[] = data.hires ?? [];
+  const [hiredMonth, setHiredMonth] = useState('');   // '' = every month; the month is the one the Main sheet lists the company under
+  const hires = allHires.filter((h) => !hiredMonth || h.month === hiredMonth);
+  const hireMonths = Array.from(new Set(allHires.map((h) => h.month).filter(Boolean)));
+  if (!hireMonths.includes(hiredMonth) && hiredMonth) hireMonths.push(hiredMonth);
+  hireMonths.sort((a, b) => MONTHS.indexOf(a) - MONTHS.indexOf(b));
   counts.Hired = hires.length;
   const hiredShown = f.overall === 'Hired' ? hires.filter((h) => (!f.company || h.company === f.company)
     && (!q || [h.name, h.mobile, h.company, h.role, h.psm].join(' ').toLowerCase().includes(q))) : [];
   const hiredCompanies = f.overall === 'Hired' ? Array.from(new Set(hires.map((h) => h.company).filter(Boolean))).sort() : companies;
+  const hiredMine = hiredShown.filter((h) => h.mine).length;
   return (
     <>
       <div className="toolbar">
@@ -498,6 +509,7 @@ export function Candidates({ data, openHistory, allScope, filters, setFilters }:
           <Icon name="search" size={16} />
           <input type="search" style={{ width: '100%' }} placeholder="Search name, mobile, company, role, stage…" value={f.q} onChange={(e) => set({ q: e.target.value })} />
         </div>
+        {f.overall === 'Hired' && <select value={hiredMonth} onChange={(e) => setHiredMonth(e.target.value)}><option value="">All months</option>{hireMonths.map((m) => <option key={m} value={m}>{m}</option>)}</select>}
         <select value={f.company} onChange={(e) => set({ company: e.target.value })}><option value="">All companies</option>{hiredCompanies.map((c) => <option key={c}>{c}</option>)}</select>
         <select value={f.group} onChange={(e) => set({ group: e.target.value })}><option value="">Any round</option>{Object.keys(GROUPS).map((g) => <option key={g}>{g}</option>)}</select>
         {(f.q || f.company || f.group || f.overall) && <button className="link small" onClick={() => setFilters(NO_FILTERS)}>Clear filters</button>}
@@ -509,7 +521,7 @@ export function Candidates({ data, openHistory, allScope, filters, setFilters }:
             <i className={OVERALL_CLS[s]} style={{ width: 8, height: 8, borderRadius: '50%', display: 'inline-block' }} />{s} <b className="tnum">{counts[s]}</b>
           </button>
         ))}
-        <span className="spacer small muted">{f.overall === 'Hired' ? `${hiredShown.length} hired` : `${shown.length} of ${rows.length} rows`}</span>
+        <span className="spacer small muted">{f.overall === 'Hired' ? (allScope ? `${hiredShown.length} hired` : `${hiredShown.length} hired · ${hiredMine} yours · ${hiredShown.length - hiredMine} from your companies`) : `${shown.length} of ${rows.length} rows`}</span>
       </div>
       {f.overall === 'Hired' ? (
         <div className="panel table-wrap">
@@ -520,11 +532,11 @@ export function Candidates({ data, openHistory, allScope, filters, setFilters }:
                 <tr key={h.mobile + h.company + i} className="click" onClick={() => openHistory(h.mobile)}>
                   <td><Person name={h.name} sub={showMobile(h.mobile)} /></td>
                   {allScope && <td>{h.psm || <span className="muted">Unassigned</span>}</td>}
-                  <td><Pill label={h.company || 'Company'} kind="Selected" /></td>
+                  <td><Pill label={h.company || 'Company'} kind="Selected" />{!allScope && <div className="small muted" style={{ marginTop: 4 }}>{h.mine ? 'My candidate' : 'My company'}</div>}</td>
                   <td className="small">{h.role || <span className="muted">—</span>}</td>
                   <td className="small muted">{h.tab ? `${h.company} sheet · ${h.tab}` : 'Tracked company sheet'}{h.foundAt ? ` · ${ago(h.foundAt)}` : ''}</td>
                 </tr>))}
-              {!hiredShown.length && <tr><td colSpan={5}><Empty icon="trophy">{hires.length ? 'Nobody hired matches these filters.' : 'No hires found yet. The portal is checking every company sheet in the background and shows them here as soon as it finds one.'}</Empty></td></tr>}
+              {!hiredShown.length && <tr><td colSpan={5}><Empty icon="trophy">{hires.length ? 'Nobody hired matches these filters.' : hiredMonth && allHires.length ? `No hires in ${hiredMonth} yet. Pick another month, or All months.` : 'No hires found yet. The portal is checking every company sheet in the background and shows them here as soon as it finds one.'}</Empty></td></tr>}
             </tbody>
           </table>
         </div>

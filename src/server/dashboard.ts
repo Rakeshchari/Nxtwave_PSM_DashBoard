@@ -58,7 +58,7 @@ export async function getDashboard(caller: Caller, viewAs?: string | null) {
     taskSummary(scope),
     prepSummary(scope),
     getSetting(S.LAST_POLL_AT),
-    hiredList({ scope }),
+    hiredList({ scope, followed: true }),
   ]);
   const companies = companyRows.rows.map((c) => fromDb(COMPANY, c));
   const sync = syncRows ? syncRows.rows.reverse().map((s) => fromDb(SYNC_RUN, s)) : [];
@@ -82,7 +82,7 @@ export async function getDashboard(caller: Caller, viewAs?: string | null) {
   // who is hired where (company sheets' Final Status): marked on the candidate rows so the page can filter on it
   const hiredAt = new Set(hired.map((h) => hireKey(h.mobile, h.company)));
   for (const r of data.candidates ?? []) r.hired = hiredAt.has(hireKey(String(r.mobile), String(r.company ?? '')));
-  data.hires = hired.map((h) => ({ mobile: h.mobile, name: h.name, psm: h.psmName, company: h.company, role: h.role, tab: h.tab, foundAt: h.foundAt }));
+  data.hires = hired.map((h) => ({ mobile: h.mobile, name: h.name, psm: h.psmName, company: h.company, role: h.role, tab: h.tab, foundAt: h.foundAt, month: h.month, mine: h.mine }));
   data.hiredCount = new Set(hired.map((h) => h.mobile)).size;
   data.prep = prep;
   data.lastSyncAt = lastSyncAt;

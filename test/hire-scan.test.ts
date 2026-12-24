@@ -131,3 +131,19 @@ test('catch-up: a hire already on record with no alert reaches the ISE follower 
   assert.equal((await w.sql(`select * from psm_tracker.notifications where type = 'HIRED'`)).length, 1, 'never twice');
   assert.equal(w.src.writes.length, 0);
 });
+
+test('hired list: a hire at a company whose ISE I follow shows for me (labelled, with its month), also when nobody owns the candidate', async () => {
+  const w = await world();
+  const SH = 'followed_company_sheet_00000000000000000';
+  await w.sql(`update psm_tracker.users set pc_names = 'Akanksha' where email = 'psm3@example.com'`);
+  await w.sql(`insert into psm_tracker.crp_companies (key, row_no, company, role, job_id, month, ise, links) values ('k', 5, 'Calix', 'Business Analyst', 'J-k', 'Dec', 'Akanksha', $1)`,
+    [JSON.stringify({ company: `https://docs.google.com/spreadsheets/d/${SH}/edit` })]);
+  await w.sql(`insert into psm_tracker.candidates (code, name, mobile, psm_email, active) values ('CAND-0209', 'Loghashri C', '9361354678', null, true)`);
+  await w.sql(`insert into psm_tracker.hires (mobile, sheet_id, company, role, tab, status, found_at) values ('9361354678', $1, 'Calix', 'Business Analyst', 'JD-1', 'Hired', '2026-12-24 11:22:35')`, [SH]);
+
+  const mine = await hiredList({ scope: 'psm3@example.com', followed: true });
+  assert.deepEqual(mine.map((h) => [h.name, h.company, h.month, h.mine]), [['Loghashri C', 'Calix', 'Dec', false]]);
+  assert.deepEqual(await hiredList({ scope: 'psm3@example.com' }), [], 'without following, an unowned candidate is not mine');
+  assert.deepEqual(await hiredList({ scope: 'psm1@example.com', followed: true }), [], 'a PSM who does not follow this ISE sees nothing');
+  assert.equal((await hiredList({ scope: null })).length, 1, 'the team view sees everyone');
+});
