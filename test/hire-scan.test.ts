@@ -147,3 +147,19 @@ test('hired list: a hire at a company whose ISE I follow shows for me (labelled,
   assert.deepEqual(await hiredList({ scope: 'psm1@example.com', followed: true }), [], 'a PSM who does not follow this ISE sees nothing');
   assert.equal((await hiredList({ scope: null })).length, 1, 'the team view sees everyone');
 });
+
+test('a company the Main sheet just marked finished is read at once and everyone hired there is alerted, even if the sheet was never seen', async () => {
+  const w = await world();
+  const SH = 'finished_company_sheet_00000000000000000';
+  await w.sql(`update psm_tracker.users set pc_names = 'Akanksha' where email = 'psm3@example.com'`);
+  const now = formatTimestamp();
+  await w.sql(`insert into psm_tracker.crp_companies (key, row_no, company, role, job_id, month, stage, ise, links, changed_at, changed_cols) values ('f', 5, 'Calix', 'BA', 'J-f', 'Oct', 'Interview Done', 'Akanksha', $1, $2, 'ID Status')`,
+    [JSON.stringify({ company: `https://docs.google.com/spreadsheets/d/${SH}/edit` }), now]);
+  w.src.add(SH, [{ title: 'JD-1', values: [HEAD, ['Loghashri', '9361354678', '', 'Selected', 'Hired']] }]);
+  await w.sql(`insert into psm_tracker.settings (key, value) values ('hire_scan_baseline', '1') on conflict (key) do update set value = '1'`);
+  await w.sql(`insert into psm_tracker.hire_scan (sheet_id, company, scanned_at, tabs, hires, error) values ($1,'Calix','2026-12-20 10:00:00',1,0,'')`, [SH]); // read before the change
+  await scanHires({ src: w.src });
+  assert.deepEqual((await w.sql(`select psm_email, company_name from psm_tracker.notifications where type = 'HIRED'`)).map((x) => [x.psm_email, x.company_name]), [['psm3@example.com', 'Calix']]);
+  assert.equal((await scanHires({ src: w.src })).found, 0, 'read once, not again');
+  assert.equal(w.src.writes.length, 0);
+});

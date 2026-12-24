@@ -56,9 +56,9 @@ export function findHires(values: Values, pool: Set<string>): { mobile: string; 
 
 const istMs = (ts: string) => Date.parse(ts.replace(' ', 'T') + '+05:30');
 
-interface SheetJob { id: string; company: string; role: string; jobId: string; active: boolean; recent: boolean }
+interface SheetJob { id: string; company: string; role: string; jobId: string; active: boolean; recent: boolean; changedAt: string }
 
-/** A company whose Final Status in the Main sheet changed in the last few days (e.g. just closed or marked hired) is still worth watching. */
+/** A company whose Final Status or ID Status in the Main sheet changed in the last few days (e.g. just closed or marked hired) is still worth watching. */
 const RECENT_MS = 3 * DAY_MS;
 /** Hires older than this are history and are never caught up. */
 const CATCH_UP_MS = 14 * DAY_MS;
@@ -74,11 +74,12 @@ async function companySheets(nowMs = istMs(formatTimestamp())): Promise<SheetJob
     if (!id) continue;
     // a company still to start or in progress is watched all day; a sheet shared by several rows is watched if any of them is
     const open = ACTIVE_STAGE.test(cellText(r.stage)) && !/closed/i.test(cellText(r.final_status));
-    const changed = cellText(r.changed_at), recent = /final status/i.test(cellText(r.changed_cols)) && !!changed && nowMs - istMs(changed) <= RECENT_MS;
+    const changed = cellText(r.changed_at), recent = /final status|id status/i.test(cellText(r.changed_cols)) && !!changed && nowMs - istMs(changed) <= RECENT_MS;
     const active = open || recent;
     const seen = byId.get(id);
-    if (seen) { seen.active ||= active; seen.recent ||= recent; }
-    else byId.set(id, { id, company: cellText(r.company), role: cellText(r.role), jobId: cellText(r.job_id), active, recent });
+    const at = recent ? changed : '';
+    if (seen) { seen.active ||= active; seen.recent ||= recent; if (at > seen.changedAt) seen.changedAt = at; }
+    else byId.set(id, { id, company: cellText(r.company), role: cellText(r.role), jobId: cellText(r.job_id), active, recent, changedAt: at });
   }
   return [...byId.values()];
 }
@@ -98,7 +99,9 @@ export async function scanHires(opts: { src?: SheetSource; maxReads?: number; bu
     const state = new Map((await q(`select sheet_id, scanned_at, error from psm_tracker.hire_scan`)).rows.map((r) => [String(r.sheet_id), r]));
     const baseline = (await getSetting(S.HIRE_BASELINE)) === '1';
     // never scanned first, then the longest ago; a sheet that failed is tried again after 6 hours, a good one after a day
-    const due = sheets.filter((s) => { const t = state.get(s.id); return !t || nowMs - istMs(String(t.scanned_at)) > (t.error ? 6 : 24) * 3_600_000; })
+    // A company the Main sheet just marked finished (Final Status / ID Status changed) is read again at once if it was last read before that change.
+    const due = sheets.filter((s) => { const t = state.get(s.id); return !t || nowMs - istMs(String(t.scanned_at)) > (t.error ? 6 : 24) * 3_600_000
+      || (s.recent && s.changedAt > String(t.scanned_at)); })
       .sort((a, b) => istMs(String(state.get(a.id)?.scanned_at ?? '1970-01-01 00:00:00')) - istMs(String(state.get(b.id)?.scanned_at ?? '1970-01-01 00:00:00')));
     const src = opts.src ?? await withAccountFallback(sheetSource());
 
@@ -129,6 +132,7 @@ export async function scanHires(opts: { src?: SheetSource; maxReads?: number; bu
         const before = new Set((await q(`select mobile from psm_tracker.hires where sheet_id = $1`, [sheet.id])).rows.map((r) => String(r.mobile)));
         const unique = [...new Map(hits.map((h) => [h.mobile, h])).values()];
         // people hired in this sheet who are nobody's pool candidate: remembered here so only a NEW one notifies
+        // (a company the Main sheet has just marked finished and that was never seen before alerts for everyone hired)
         const outsiders = [...new Map(rows.filter((h) => !pool.has(h.mobile)).map((h) => [h.mobile, h])).values()];
         const seenKey = 'hire_seen:' + sheet.id, seenRaw = await getSetting(seenKey);
         const known = new Set<string>(seenRaw ? JSON.parse(seenRaw) : []);
@@ -145,7 +149,7 @@ export async function scanHires(opts: { src?: SheetSource; maxReads?: number; bu
         await setSetting(seenKey, JSON.stringify(outsiders.map((h) => h.mobile)));
         seenMod.set(sheet.id, mod);
         out.scanned++;
-        const fresh = [...unique.filter((x) => !before.has(x.mobile)), ...(seenRaw ? outsiders.filter((x) => !known.has(x.mobile)) : [])];
+        const fresh = [...unique.filter((x) => !before.has(x.mobile)), ...(seenRaw || sheet.recent ? outsiders.filter((x) => !known.has(x.mobile)) : [])];
         for (const h of fresh) { out.found++; if (baseline) await notifyHire(h, sheet, now); }
       } catch (e: any) {
         const msg = String(e?.message ?? e);
