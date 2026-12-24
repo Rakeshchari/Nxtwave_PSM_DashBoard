@@ -34,19 +34,24 @@ export const hireKey = (mobile: string, company: string) => `${mobile}|${company
  */
 export async function hiredList(opts: { scope?: string | null; mobile?: string; followed?: boolean } = {}): Promise<HiredRow[]> {
   // The Main sheet's companies: month of each sheet, and which of them belong to an ISE this PSM follows.
-  const crp = (await q(`select company, month, ise, links from psm_tracker.crp_companies where present = true`)).rows;
+  const crp = (await q(`select company, month, ise, links, changed_at, changed_cols from psm_tracker.crp_companies where present = true`)).rows;
   const pcs = opts.scope && opts.followed
     ? String((await q(`select pc_names from psm_tracker.users where email = $1 and active = true`, [opts.scope])).rows[0]?.pc_names ?? '').split(',').map((v) => v.trim()).filter(Boolean)
     : [];
   const monthOfSheet = new Map<string, string>(), monthOfCompany = new Map<string, string>(), followedSheets = new Set<string>();
+  const latest = new Map<string, string>(); // key (sheet id or company) -> change time of the row that set its month
+  const setMonth = (map: Map<string, string>, key: string, month: string, at: string) => {
+    if (!map.has(key) || at > (latest.get(key) ?? '')) { map.set(key, month); latest.set(key, at); }
+  };
   for (const r of crp) {
-    const month = monthName(r.month);
-    monthOfCompany.set(String(r.company ?? '').trim().toLowerCase(), month);
+    const month = hireMonth(r);
+    const at = String(r.changed_at ?? '');
+    setMonth(monthOfCompany, 'c:' + String(r.company ?? '').trim().toLowerCase(), month, at);
     let link = '';
     try { link = JSON.parse(r.links || '{}').company ?? ''; } catch { /* ignore */ }
     const id = parseSheetLink(link).id;
     if (!id) continue;
-    monthOfSheet.set(id, month);
+    setMonth(monthOfSheet, id, month, at);
     if (pcs.some((p) => matchesPc(String(r.ise ?? ''), p))) followedSheets.add(id);
   }
   const where = ['c.active = true'];
@@ -72,7 +77,7 @@ export async function hiredList(opts: { scope?: string | null; mobile?: string; 
   const put = (r: any, company: string, role: string, source: 'tracked' | 'scan', tab: string, foundAt: string) => {
     const key = hireKey(r.mobile, company);
     const mine = !opts.scope || String(r.psm_email ?? '') === opts.scope;
-    const month = monthOfSheet.get(String(r.sheet_id ?? '')) ?? monthOfCompany.get(company.trim().toLowerCase()) ?? '';
+    const month = monthOfSheet.get(String(r.sheet_id ?? '')) ?? monthOfCompany.get('c:' + company.trim().toLowerCase()) ?? '';
     const seen = out.get(key);
     if (seen) { seen.mine ||= mine; return; }
     out.set(key, { mobile: r.mobile, name: String(r.name ?? ''), psmEmail: r.psm_email ?? '', psmName: r.psm_name ?? '', company, role, source, tab, foundAt, month, mine });
@@ -86,6 +91,18 @@ export async function hiredList(opts: { scope?: string | null; mobile?: string; 
 export function monthName(v: unknown): string {
   const m = String(v ?? '').trim().slice(0, 3).toLowerCase();
   return ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].includes(m) ? m[0].toUpperCase() + m.slice(1) : '';
+}
+
+/**
+ * The month a hire belongs to: when the Main sheet's Final Status or ID Status last changed (that is when the hiring was done),
+ * not the month the company started. A company whose status never changed since the portal first saw it keeps its listed month.
+ */
+export function hireMonth(r: { month?: unknown; changed_at?: unknown; changed_cols?: unknown }): string {
+  const changed = String(r.changed_at ?? '');
+  if (/final status|id status/i.test(String(r.changed_cols ?? '')) && /^\d{4}-\d{2}/.test(changed)) {
+    return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(changed.slice(5, 7)) - 1] ?? monthName(r.month);
+  }
+  return monthName(r.month);
 }
 
 /** Hires by mobile number. */

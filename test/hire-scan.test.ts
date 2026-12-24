@@ -163,3 +163,18 @@ test('a company the Main sheet just marked finished is read at once and everyone
   assert.equal((await scanHires({ src: w.src })).found, 0, 'read once, not again');
   assert.equal(w.src.writes.length, 0);
 });
+
+test('a hire is filed under the month the status last changed, not the month the company started', async () => {
+  const w = await world();
+  const A = 'calix_like_sheet_000000000000000000000', B = 'old_company_sheet_00000000000000000000';
+  const add = (key: string, id: string, month: string, changedAt: string, cols: string) => w.sql(
+    `insert into psm_tracker.crp_companies (key, row_no, company, role, job_id, month, ise, links, changed_at, changed_cols) values ($1, 5, $2, 'BA', $3, $4, 'Akanksha', $5, $6, $7)`,
+    [key, 'Co ' + key, 'J-' + key, month, JSON.stringify({ company: `https://docs.google.com/spreadsheets/d/${id}/edit` }), changedAt, cols]);
+  await add('a', A, 'Oct', '2026-12-23 18:59:47', 'Current Stage of Interview, Final Status');   // started Oct, finished Dec
+  await add('b', B, 'Jul', '2026-12-23 18:59:47', 'Openings');                                    // changed, but not its status
+  await w.sql(`insert into psm_tracker.candidates (code, name, mobile, psm_email, active) values ('C1', 'Loghashri C', '9361354678', null, true), ('C2', 'Old Hire', '9361354679', null, true)`);
+  for (const [m, s, c] of [['9361354678', A, 'Co a'], ['9361354679', B, 'Co b']])
+    await w.sql(`insert into psm_tracker.hires (mobile, sheet_id, company, role, tab, status, found_at) values ($1,$2,$3,'BA','JD-1','Hired','2026-12-24 11:22:35')`, [m, s, c]);
+  const rows = await hiredList({ scope: null });
+  assert.deepEqual(rows.map((h) => [h.company, h.month]).sort(), [['Co a', 'Dec'], ['Co b', 'Jul']]);
+});
